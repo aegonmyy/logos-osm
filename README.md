@@ -1,4 +1,4 @@
-# OSM on Logos: decentralized OpenStreetMap distribution (LP-0018)
+# OSM on Logos: decentralized OpenStreetMap distribution
 
 OpenStreetMap is the free, community-built map of the world. But to download
 chunks of it, almost everyone depends on one host: Geofabrik. This project
@@ -80,9 +80,9 @@ product.
 - The registry is append-only. Each registration appends a mirror (registrar,
   CID, checksum, version, timestamp) to the region's on-chain entry. Nothing
   is overwritten. History is capped at 32 mirrors (oldest pruned).
-- Permissionless hosting. Any signer may mirror any region in the set. The
-  adoption criteria (distinct registrars, advancing versions) are read
-  straight off the chain.
+- Permissionless hosting. Any signer may mirror any region in the set. Who
+  mirrored which region, when, and at which version is public on-chain, so
+  anyone can audit the fleet without trusting any single host.
 
 ## The LEZ program
 
@@ -330,6 +330,12 @@ off-chain lifecycle, live e2e with a standalone Docker sequencer and real
 Codex node, the CU cycle profile, a macOS run that checks the cdylib loads
 and dispatches, and the .lgx bundle build with a callable smoke test. See
 `docs/CU_COSTS.md` for measured per-instruction costs.
+
+## Origin
+
+This project began as a submission for Logos proposal LP-0018 (OpenStreetMap
+integration) and is maintained in the open. New mirrors and registrars are
+welcome; see the Setup section above for the full host-and-register cycle.
 
 ## License
 
