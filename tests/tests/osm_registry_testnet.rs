@@ -82,12 +82,12 @@ async fn send_and_await(
     // v0.3: shard-scoped account mentions + borsh instruction + the target
     // program's account id.
     let _ = program_account;
-    let mentions = built.mentions(signer);
+    let mentions = built.mentions();
     let h = wallet
         .send_pub_tx(
             mentions,
+            built.root,
             built.instruction.clone(),
-            built.program_account_id,
         )
         .await
         .map_err(|e| anyhow::anyhow!("{label} send_pub_tx failed: {e:?}"))?;
@@ -232,7 +232,7 @@ async fn osm_registry_lifecycle_on_public_testnet() -> Result<()> {
         let acc = wallet
             .get_account_public(registry_pda(&program_account))
             .await?;
-        decode_registry_state(acc.data.shard(program_account).as_ref())
+        decode_registry_state(acc.data.actor_state(program_account).as_ref())
             .context("decoding RegistryState after Init")?
     };
     assert_eq!(reg_state.initialized, 1);
@@ -259,7 +259,7 @@ async fn osm_registry_lifecycle_on_public_testnet() -> Result<()> {
     .await?;
     let entry = {
         let acc = wallet.get_account_public(germany_pda).await?;
-        decode_region_entry(acc.data.shard(program_account).as_ref()).context("decoding germany")?
+        decode_region_entry(acc.data.actor_state(program_account).as_ref()).context("decoding germany")?
     };
     assert_eq!(entry.region, "germany");
     assert_eq!(entry.parent, "");
@@ -288,7 +288,7 @@ async fn osm_registry_lifecycle_on_public_testnet() -> Result<()> {
         let acc = wallet
             .get_account_public(region_pda(&program_account, &r.region))
             .await?;
-        let e = decode_region_entry(acc.data.shard(program_account).as_ref())
+        let e = decode_region_entry(acc.data.actor_state(program_account).as_ref())
             .with_context(|| format!("decoding {} after batch", r.region))?;
         assert_eq!(e.mirrors.len(), 1);
         assert_eq!(e.mirrors[0].cid, r.cid);
@@ -297,7 +297,7 @@ async fn osm_registry_lifecycle_on_public_testnet() -> Result<()> {
     let acc = wallet
         .get_account_public(region_pda(&program_account, "us/california"))
         .await?;
-    let e = decode_region_entry(acc.data.shard(program_account).as_ref())?;
+    let e = decode_region_entry(acc.data.actor_state(program_account).as_ref())?;
     assert_eq!(e.parent, "us");
     assert_eq!(e.level, 1);
 
@@ -305,7 +305,7 @@ async fn osm_registry_lifecycle_on_public_testnet() -> Result<()> {
         let acc = wallet
             .get_account_public(registry_pda(&program_account))
             .await?;
-        decode_registry_state(acc.data.shard(program_account).as_ref())
+        decode_registry_state(acc.data.actor_state(program_account).as_ref())
             .context("decoding final RegistryState")?
     };
     assert_eq!(reg_state.region_count(), 3);

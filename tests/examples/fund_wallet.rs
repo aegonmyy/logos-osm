@@ -19,8 +19,10 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use common::transaction::LeeTransaction;
 use lee::public_transaction::{Message, WitnessSet};
-use lee::{AccountId, FeeDeclaration, PrivateKey, PublicTransaction};
-use lee_core::account::ProgramShardSelector;
+use lee::signature::{PublicAccountSecret, Signer};
+use lee::{AccountId, Authority, FeeDeclaration, PublicTransaction};
+use lee_core::account::Actor;
+use lee_core::signing_key::KeyType;
 use lee_core::native_token;
 use osm_integration_tests::GENESIS_FUND_AMOUNT;
 use sequencer_service_rpc::{RpcClient as _, SequencerClientBuilder};
@@ -106,7 +108,7 @@ async fn main() -> Result<()> {
             &mut wallet,
             SEQUENCER,
             source.account_id,
-            &source.pub_sign_key,
+            &source.secret,
             target,
             amount,
         )
@@ -143,26 +145,28 @@ async fn transfer_from(
     wallet: &mut WalletCore,
     sequencer_url: &str,
     source_id: AccountId,
-    source_key: &PrivateKey,
+    source_secret: &PublicAccountSecret,
     target: AccountId,
     amount: u128,
 ) -> Result<()> {
     let nonce = wallet.get_accounts_nonces(&[source_id]).await?[0];
-    let shard_selectors = vec![
-        ProgramShardSelector::native_balance(source_id),
-        ProgramShardSelector::native_balance(target),
+    let actors = vec![
+        (Actor::native_balance(source_id), Authority::Signer),
+        (Actor::native_balance(target), Authority::None),
     ];
     let message = Message::try_new_with_fees(
-        native_token::NATIVE_TOKEN_PROGRAM_ID,
-        shard_selectors,
-        vec![nonce],
-        native_token::Instruction::Transfer { amount },
+        Actor::native_balance(source_id),
+        actors,
+        std::collections::BTreeMap::from([(source_id, nonce)]),
+        native_token::Message::Transfer { to: target, amount },
         // Generous ceiling: the fee market has no history to price against,
         // and an under-priced declaration fails the screen.
         FeeDeclaration::new(source_id, 2_000_000, 0, u128::MAX >> 1),
     )
     .context("building the transfer")?;
-    let witness_set = WitnessSet::for_message(&message, &[source_key]);
+    let signer = Signer::new(source_secret, nonce, KeyType::Schnorr, KeyType::Schnorr);
+    let zone = wallet.zone().await.map_err(|e| anyhow::anyhow!("zone: {e:?}"))?;
+    let witness_set = WitnessSet::sign(&message, &zone, &[signer]);
     let tx = LeeTransaction::Public(PublicTransaction::new(message, witness_set));
 
     let client = SequencerClientBuilder::default().build(sequencer_url)?;

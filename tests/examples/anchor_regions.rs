@@ -162,12 +162,12 @@ async fn send_and_await(
     signer: &AccountId,
     label: &str,
 ) -> Result<()> {
-    let mentions = built.mentions(signer);
+    let mentions = built.mentions();
     let h = wallet
         .send_pub_tx(
             mentions,
+            built.root,
             built.instruction.clone(),
-            built.program_account_id,
         )
         .await
         .map_err(|e| anyhow::anyhow!("{label} send failed: {e:?}"))?;
@@ -283,7 +283,7 @@ async fn main() -> Result<()> {
         wallet.get_account_public(registry_pda(&program_account)),
         "read-registry"
     );
-    if reg_acc.data.shard(program_account).is_empty() {
+    if reg_acc.data.actor_state(program_account).is_empty() {
         println!("Init: binding the registry owner...");
         send_and_await(
             &mut wallet,
@@ -371,7 +371,7 @@ async fn main() -> Result<()> {
                 wallet.get_account_public(region_pda(&program_account, r)),
                 format!("precheck-{r}")
             );
-            let has_entry = !acc.data.shard(program_account).is_empty();
+            let has_entry = !acc.data.actor_state(program_account).is_empty();
             if !has_entry {
                 let checksum: [u8; 16] = hex::decode(md5)?.try_into().map_err(|v: Vec<u8>| {
                     anyhow::anyhow!("md5 must be 16 bytes, got {}", v.len())
@@ -419,7 +419,7 @@ async fn main() -> Result<()> {
             wallet.get_account_public(region_pda(&program_account, r)),
             format!("read-{r}")
         );
-        let entry = decode_region_entry(acc.data.shard(program_account).as_ref())
+        let entry = decode_region_entry(acc.data.actor_state(program_account).as_ref())
             .with_context(|| format!("decoding the on-chain entry for {r}"))?;
         let ok = entry.mirrors.iter().any(|m| &m.cid == cid);
         if !ok {

@@ -6,8 +6,10 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use common::transaction::LeeTransaction;
 use lee::public_transaction::{Message, WitnessSet};
-use lee::{AccountId, FeeDeclaration, PublicTransaction};
-use lee_core::account::ProgramShardSelector;
+use lee::signature::Signer;
+use lee::{AccountId, Authority, FeeDeclaration, PublicTransaction};
+use lee_core::account::Actor;
+use lee_core::signing_key::KeyType;
 use lee_core::native_token;
 use program_loader_core::MAX_SEGMENT_DATA_LEN;
 use sequencer_service_rpc::{RpcClient as _, SequencerClientBuilder};
@@ -147,21 +149,23 @@ pub async fn fund_account_from_genesis(
         "fund-nonce"
     )[0];
 
-    let shard_selectors = vec![
-        ProgramShardSelector::native_balance(source.account_id),
-        ProgramShardSelector::native_balance(target),
+    let actors = vec![
+        (Actor::native_balance(source.account_id), Authority::Signer),
+        (Actor::native_balance(target), Authority::None),
     ];
     let message = Message::try_new_with_fees(
-        native_token::NATIVE_TOKEN_PROGRAM_ID,
-        shard_selectors,
-        vec![nonce],
-        native_token::Instruction::Transfer { amount },
+        Actor::native_balance(source.account_id),
+        actors,
+        std::collections::BTreeMap::from([(source.account_id, nonce)]),
+        native_token::Message::Transfer { to: target, amount },
         // Generous ceiling: the fee market on a fresh chain has no history to
         // price against, and an under-priced declaration fails the screen.
         FeeDeclaration::new(source.account_id, 2_000_000, 0, u128::MAX >> 1),
     )
     .context("building the genesis transfer")?;
-    let witness_set = WitnessSet::for_message(&message, &[&source.pub_sign_key]);
+    let signer = Signer::new(&source.secret, nonce, KeyType::Schnorr, KeyType::Schnorr);
+    let zone = wallet.zone().await.map_err(|e| anyhow::anyhow!("zone: {e:?}"))?;
+    let witness_set = WitnessSet::sign(&message, &zone, &[signer]);
     let tx = LeeTransaction::Public(PublicTransaction::new(message, witness_set));
 
     let client = SequencerClientBuilder::default().build(sequencer_url)?;

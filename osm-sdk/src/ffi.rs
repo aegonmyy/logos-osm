@@ -495,7 +495,7 @@ fn require_program_account(st: &AppState) -> anyhow::Result<lee_core::account::A
 }
 
 /// The wallet-submittable form of a built tx: the program account (target),
-/// the shard selectors in guest order, the account that must sign, and the
+/// the declared accounts in guest order, the root index, the account that must sign, and the
 /// borsh-encoded instruction.
 fn tx_json(built: &OsmTxBuilt, signer: &lee_core::account::AccountId) -> Value {
     json!({
@@ -505,6 +505,7 @@ fn tx_json(built: &OsmTxBuilt, signer: &lee_core::account::AccountId) -> Value {
             .iter()
             .map(|a| hex::encode(a.value()))
             .collect::<Vec<_>>(),
+        "root": built.root,
         "signer_hex": hex::encode(signer.value()),
         "instruction_hex": hex::encode(&built.instruction),
         "encoding": "borsh",
@@ -1250,7 +1251,7 @@ fn op_lookup(args: &Value) -> *mut c_char {
         Err(e) => return err(format!("{e:#}")),
     };
 
-    let shard = account.data.shard(program_account);
+    let shard = account.data.actor_state(program_account);
     if shard.as_ref().is_empty() {
         return err(format!("{region} is not registered on chain"));
     }
@@ -1523,12 +1524,12 @@ fn op_sign_tx(args: &Value) -> *mut c_char {
                 .sync_to_latest_block()
                 .await
                 .map_err(|e| format!("wallet sync: {e:#}"))?;
-            let mentions = built.mentions(&registrar);
+            let mentions = built.mentions();
             let h = wallet
                 .send_pub_tx(
                     mentions,
+                    built.root,
                     built.instruction.clone(),
-                    built.program_account_id,
                 )
                 .await
                 .map_err(|e| format!("send_tx: {e:?}"))?;

@@ -32,13 +32,12 @@
 //! cover by-region, by-parent (subregion enumeration via the frozen table),
 //! and mirror lookup by CID.
 
-use lee_core::account::{AccountId, ProgramShardSelector};
+use lee_core::account::{AccountId, Actor};
 use lee_core::program::PdaSeed;
 use wallet::{AccountIdentity, AccountMention};
 
 pub use osm_core::{
-    Effect, Instruction, Mirror, RegionEntry, RegionRegistration, RegistryState, MAX_BATCH,
-    MAX_MIRRORS,
+    Instruction, Mirror, RegionEntry, RegionRegistration, RegistryState, MAX_BATCH, MAX_MIRRORS,
 };
 
 /// The guest's fixed registry PDA seed (must match
@@ -67,45 +66,49 @@ pub fn region_pda(program_account: &AccountId, region_path: &str) -> AccountId {
     )
 }
 
-/// An instruction plus the exact accounts the guest's `plan` expects, ready
-/// for the wallet's public-transaction submission.
+/// A root message plus the exact actors the transaction must declare,
+/// ready for the wallet's public-transaction submission.
+///
+/// v0.4 actor model: the message is delivered to the registry actor
+/// (`accounts[root]`), the registrar is declared as a signing mention
+/// selecting this program's actor state (its signature becomes the grant
+/// the guest checks), and every region actor the registry will sync
+/// `AppendMirror` to is declared unsigned.
 #[derive(Clone, Debug)]
 pub struct OsmTxBuilt {
-    /// The program account (transaction target).
+    /// The program account (transaction target program).
     pub program_account_id: AccountId,
-    /// Account ids in the order the guest's `plan` expects them.
+    /// Account ids declared by the transaction, root first.
     pub accounts: Vec<AccountId>,
-    /// borsh-encoded `osm_core::Instruction`.
+    /// Index of the root actor (the registry PDA) in `accounts`.
+    pub root: usize,
+    /// The account that must sign (owner for Init, registrar otherwise).
+    pub signer: AccountId,
+    /// borsh-encoded `osm_core::Instruction` root message.
     pub instruction: Vec<u8>,
 }
 
 impl OsmTxBuilt {
-    /// The shard selectors the transaction carries, in guest order. Every
-    /// selector names this program's shard: the PDAs are written by it, and
-    /// the registrar account is referenced for authorization only.
+    /// The root actor the message is delivered to.
     #[must_use]
-    pub fn selectors(&self) -> Vec<ProgramShardSelector> {
-        self.accounts
-            .iter()
-            .map(|a| ProgramShardSelector::new(*a, self.program_account_id))
-            .collect()
+    pub fn root_actor(&self) -> Actor {
+        Actor::new(self.accounts[self.root], self.program_account_id)
     }
 
-    /// The wallet mentions for submission: `signer` signs,
-    /// every other account is referenced unsigned, and each is scoped to this
-    /// program's shard. The signer's signature is what sets `is_authorized` in
-    /// the guest's account metadata.
+    /// The wallet mentions for submission: the signer signs selecting this
+    /// program's actor state (producing the grant the guest asserts), every
+    /// other account is referenced unsigned under the same program.
     #[must_use]
-    pub fn mentions(&self, signer: &AccountId) -> Vec<AccountMention> {
+    pub fn mentions(&self) -> Vec<AccountMention> {
         self.accounts
             .iter()
             .map(|a| {
-                let identity = if a == signer {
+                let identity = if *a == self.signer {
                     AccountIdentity::Public(*a)
                 } else {
                     AccountIdentity::PublicNoSign(*a)
                 };
-                identity.select_program_shard(self.program_account_id)
+                identity.select_program_actor_state(self.program_account_id)
             })
             .collect()
     }
@@ -121,6 +124,8 @@ pub fn build_init(program_account: &AccountId, owner: &AccountId) -> OsmTxBuilt 
     OsmTxBuilt {
         program_account_id: *program_account,
         accounts: vec![registry_pda(program_account), *owner],
+        root: 0,
+        signer: *owner,
         instruction: words(&Instruction::Init {
             owner: *owner.value(),
         }),
@@ -140,7 +145,10 @@ pub fn build_register_region(
             region_pda(program_account, &registration.region),
             *registrar,
         ],
+        root: 0,
+        signer: *registrar,
         instruction: words(&Instruction::RegisterRegion {
+            registrar: *registrar.value(),
             registration: registration.clone(),
         }),
     }
@@ -165,7 +173,10 @@ pub fn build_register_regions_batch(
     OsmTxBuilt {
         program_account_id: *program_account,
         accounts,
+        root: 0,
+        signer: *registrar,
         instruction: words(&Instruction::RegisterRegionsBatch {
+            registrar: *registrar.value(),
             registrations: registrations.to_vec(),
         }),
     }
@@ -210,7 +221,7 @@ pub async fn resolve_region(
         .await
         .map_err(|e| anyhow::anyhow!("reading {region_path} from the sequencer: {e}"))?;
 
-    let shard = account.data.shard(*program_account);
+    let shard = account.data.actor_state(*program_account);
     if shard.as_ref().is_empty() {
         return Ok(None);
     }
@@ -249,7 +260,7 @@ pub async fn resolve_regions_bulk(
                         .get_account(region_pda(&prog, path))
                         .await
                         .map_err(|e| anyhow::anyhow!("reading {path} from the sequencer: {e}"))?;
-                    let shard = account.data.shard(prog);
+                    let shard = account.data.actor_state(prog);
                     if shard.as_ref().is_empty() {
                         return Ok(None);
                     }
@@ -414,6 +425,7 @@ mod tests {
         assert_eq!(
             back,
             Instruction::RegisterRegion {
+                registrar: REGISTRAR,
                 registration: registration("germany")
             }
         );
@@ -433,7 +445,11 @@ mod tests {
         }
         let back: Instruction = borsh::from_slice(&built.instruction).unwrap();
         match back {
-            Instruction::RegisterRegionsBatch { registrations } => {
+            Instruction::RegisterRegionsBatch {
+                registrar,
+                registrations,
+            } => {
+                assert_eq!(registrar, REGISTRAR);
                 assert_eq!(registrations, regs);
             }
             other => panic!("wrong instruction {other:?}"),
@@ -456,15 +472,18 @@ mod tests {
     }
 
     #[test]
-    fn selectors_name_the_program_shard() {
+    fn mentions_root_and_signer() {
         let built = build_register_region(&prog(), &registrar(), &registration("kenya"));
-        let selectors = built.selectors();
-        assert_eq!(selectors.len(), 3);
-        for (sel, acct) in selectors.iter().zip(built.accounts.iter()) {
-            assert_eq!(sel.account_id, *acct);
-            // Every selector names this program's shard: the PDAs are written
-            // by it and the registrar is referenced for authorization.
-            assert_eq!(sel.program_account_id, prog());
+        assert_eq!(built.root, 0);
+        assert_eq!(built.root_actor().account_id, registry_pda(&prog()));
+        assert_eq!(built.root_actor().program_account_id, prog());
+        let mentions = built.mentions();
+        assert_eq!(mentions.len(), 3);
+        for (mention, acct) in mentions.iter().zip(built.accounts.iter()) {
+            assert_eq!(mention.actor().account_id, *acct);
+            assert_eq!(mention.actor().program_account_id, prog());
+            // Only the registrar authorizes; PDAs are declared unsigned.
+            assert_eq!(mention.authorizes, *acct == registrar());
         }
     }
 

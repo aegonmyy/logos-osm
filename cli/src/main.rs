@@ -253,6 +253,7 @@ fn print_tx(
         },
         program_account_hex: account_hex(&built.program_account_id),
         accounts_hex: built.accounts.iter().map(account_hex).collect(),
+        root: built.root,
         signer_hex: account_hex(signer),
         instruction_hex: hex::encode(&built.instruction),
         encoding: "borsh",
@@ -338,12 +339,12 @@ async fn submit_register(
     }
     retry!(wallet.sync_to_latest_block(), "wallet-sync");
     println!("sending {label} transaction ...");
-    let mentions = built.mentions(signer);
+    let mentions = built.mentions();
     let h = wallet
         .send_pub_tx(
             mentions,
+            built.root,
             built.instruction.clone(),
-            built.program_account_id,
         )
         .await
         .map_err(|e| anyhow::anyhow!("{label} send failed: {e:?}"))?;
@@ -371,7 +372,7 @@ async fn fetch_entry(
         .get_account(region_pda(program_account, path))
         .await
         .with_context(|| format!("reading {path} from the sequencer"))?;
-    let shard = account.data.shard(*program_account);
+    let shard = account.data.actor_state(*program_account);
     if shard.as_ref().is_empty() {
         return Ok(None);
     }
