@@ -36,7 +36,7 @@ use wallet::WalletCore;
 /// The documented deterministic program id (README / docs). The testnet
 /// deployment must reproduce it — same committed ELF, same PDA derivation.
 const EXPECTED_PROGRAM_ID_HEX: &str =
-    "c272ec3c2fe93c809d0381533511aff676e4667cbefb52eb150cca30fba98e79";
+    "e4a00dc9c4123cc18bd13ca1e0597cdf6e7d145f51084d11cb3b6404083e324d";
 
 fn testnet_url() -> String {
     std::env::var("OSM_TESTNET_URL").unwrap_or_else(|_| "https://testnet.lez.logos.co".to_owned())

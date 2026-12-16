@@ -58,7 +58,7 @@ mod tests {
     /// The program id documented in README.md / docs/CU_COSTS.md / STATE.md
     /// and asserted by the public-testnet lifecycle test.
     const DOCUMENTED_ID_HEX: &str =
-        "c272ec3c2fe93c809d0381533511aff676e4667cbefb52eb150cca30fba98e79";
+        "e4a00dc9c4123cc18bd13ca1e0597cdf6e7d145f51084d11cb3b6404083e324d";
 
     #[test]
     fn program_id_is_stable_and_documented() {

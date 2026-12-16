@@ -52,7 +52,7 @@ use wallet::WalletCore;
 /// and transactions key off that account id (`program_account_hex`), not off
 /// this value.
 pub const DOCUMENTED_IMAGE_ID_HEX: &str =
-    "c272ec3c2fe93c809d0381533511aff676e4667cbefb52eb150cca30fba98e79";
+    "e4a00dc9c4123cc18bd13ca1e0597cdf6e7d145f51084d11cb3b6404083e324d";
 
 /// Return a heap JSON string the caller must free with `logos_osm_free_string`.
 fn to_json(v: Value) -> *mut c_char {

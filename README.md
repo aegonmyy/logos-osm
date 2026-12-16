@@ -86,12 +86,15 @@ product.
 
 ## The LEZ program
 
-One RISC0 guest (`methods/osm/src/bin/osm_registry.rs`), pure `execute()`
-dispatch (unit-tested on the host, wired to the RISC0 bridge in `main()`):
+One RISC0 guest (`methods/osm/src/bin/osm_registry.rs`), an LEZ v0.4 actor
+(`lee_core::actor_entrypoint!`): the registry PDA is the root actor and
+sync-messages each region PDA, which appends mirrors only for messages from
+its own program's registry. The v0.4 port below is built and unit-tested but
+not yet deployed; the live deployment further down is still v0.3.
 
 - `Init { owner }` - one-time registry initialization.
-- `RegisterRegion { registration }` - append one mirror to one region PDA.
-- `RegisterRegionsBatch { registrations }` - up to 24 regions per tx.
+- `RegisterRegion { registrar, registration }` - append one mirror to one region PDA; the guest checks the registrar's grant.
+- `RegisterRegionsBatch { registrar, registrations }` - up to 24 regions per tx.
 
 Accounts are PDAs derived from `(program_id, seed)`: one registry PDA
 (`/OSM/REGISTRY/V1/SEED/0000000000`) plus one PDA per region
@@ -100,7 +103,7 @@ Accounts are PDAs derived from `(program_id, seed)`: one registry PDA
 `build.rs`:
 
 ```
-c272ec3c2fe93c809d0381533511aff676e4667cbefb52eb150cca30fba98e79
+e4a00dc9c4123cc18bd13ca1e0597cdf6e7d145f51084d11cb3b6404083e324d
 ```
 
 Rebuild path: `tools/guest-builder` (needs the risc0 toolchain; CI embeds
