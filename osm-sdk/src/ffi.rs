@@ -1251,6 +1251,9 @@ fn op_lookup(args: &Value) -> *mut c_char {
         Err(e) => return err(format!("{e:#}")),
     };
 
+    let Some(account) = account else {
+        return err(format!("{region} is not registered on chain"));
+    };
     let shard = account.data.actor_state(program_account);
     if shard.as_ref().is_empty() {
         return err(format!("{region} is not registered on chain"));
@@ -1496,6 +1499,7 @@ fn op_sign_tx(args: &Value) -> *mut c_char {
     let built = build_register_region(&program_account, &registrar, &snap.registration(None));
     let seq_url = st.sequencer_url.clone();
     let wallet_dir = str_arg(args, "wallet_dir").map(PathBuf::from);
+    let pw = str_arg(args, "wallet_password").unwrap_or_else(|| "testpw".to_string());
     let label = format!("sign {} on-chain", region);
     let job_id = spawn_job("sign_tx", label, None, move || {
         let dir = wallet_dir.unwrap_or_else(|| home_dir_path().join(".logos-osm").join("wallet"));
@@ -1517,7 +1521,7 @@ fn op_sign_tx(args: &Value) -> *mut c_char {
             seq_poll_timeout: Some(Duration::from_secs(3)),
             ..Default::default()
         };
-        let mut wallet = WalletCore::new_update_chain(config_path, storage_path, Some(overrides))
+        let mut wallet = WalletCore::new_update_chain(config_path, storage_path, Some(overrides), &pw)
             .map_err(|e| format!("opening wallet: {e:#}"))?;
         rt().block_on(async move {
             wallet
@@ -1681,9 +1685,7 @@ fn op_wallet_import(args: &Value) -> *mut c_char {
                 &pw,
             )
             .map_err(|e| format!("initializing wallet storage: {e:#}"))?;
-            wallet
-                .restore_storage(&parsed, &pw)
-                .map_err(|e| format!("restoring from mnemonic: {e:#}"))?;
+            wallet.restore_storage(&parsed);
             let (account_id, _wallet) = rt()
                 .block_on(wallet_account_or_err(wallet, "primary"))
                 .map_err(|e| e.to_string())?;
@@ -1742,9 +1744,9 @@ fn op_wallet_status(args: &Value) -> *mut c_char {
 // separately; the account exists + can be made a registrar whether funded or
 // not, and registration gas comes from the signer's balance).
 async fn wallet_account_or_err(
-    mut wallet: WalletCore,
+    mut wallet: WalletCore<sequencer_service_rpc::SequencerClient>,
     label: &str,
-) -> Result<(lee_core::account::AccountId, WalletCore), String> {
+) -> Result<(lee_core::account::AccountId, WalletCore<sequencer_service_rpc::SequencerClient>), String> {
     use wallet::cli::{
         account::{AccountSubcommand, NewSubcommand},
         Command, SubcommandReturnValue,

@@ -136,7 +136,7 @@ fn parse_account(hex: &str) -> Result<AccountId> {
     Ok(AccountId::new(bytes))
 }
 
-async fn new_account(wallet: &mut WalletCore, label: &str) -> Result<AccountId> {
+async fn new_account(wallet: &mut WalletCore<sequencer_service_rpc::SequencerClient>, label: &str) -> Result<AccountId> {
     use wallet::cli::{
         account::{AccountSubcommand, NewSubcommand},
         Command, SubcommandReturnValue,
@@ -157,7 +157,7 @@ async fn new_account(wallet: &mut WalletCore, label: &str) -> Result<AccountId> 
 }
 
 async fn send_and_await(
-    wallet: &mut WalletCore,
+    wallet: &mut WalletCore<sequencer_service_rpc::SequencerClient>,
     built: &logos_osm::registry::OsmTxBuilt,
     signer: &AccountId,
     label: &str,
@@ -283,7 +283,7 @@ async fn main() -> Result<()> {
         wallet.get_account_public(registry_pda(&program_account)),
         "read-registry"
     );
-    if reg_acc.data.actor_state(program_account).is_empty() {
+    if reg_acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).is_empty() {
         println!("Init: binding the registry owner...");
         send_and_await(
             &mut wallet,
@@ -371,7 +371,7 @@ async fn main() -> Result<()> {
                 wallet.get_account_public(region_pda(&program_account, r)),
                 format!("precheck-{r}")
             );
-            let has_entry = !acc.data.actor_state(program_account).is_empty();
+            let has_entry = !acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).is_empty();
             if !has_entry {
                 let checksum: [u8; 16] = hex::decode(md5)?.try_into().map_err(|v: Vec<u8>| {
                     anyhow::anyhow!("md5 must be 16 bytes, got {}", v.len())
@@ -419,7 +419,7 @@ async fn main() -> Result<()> {
             wallet.get_account_public(region_pda(&program_account, r)),
             format!("read-{r}")
         );
-        let entry = decode_region_entry(acc.data.actor_state(program_account).as_ref())
+        let entry = decode_region_entry(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref())
             .with_context(|| format!("decoding the on-chain entry for {r}"))?;
         let ok = entry.mirrors.iter().any(|m| &m.cid == cid);
         if !ok {

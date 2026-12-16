@@ -135,7 +135,7 @@ async fn osm_registry_full_lifecycle_on_sequencer() -> Result<()> {
             .wallet()
             .get_account_public(registry_pda(&program_account))
             .await?;
-        decode_registry_state(acc.data.actor_state(program_account).as_ref())
+        decode_registry_state(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref())
             .context("decoding RegistryState after Init")?
     };
     assert_eq!(reg_state.initialized, 1);
@@ -157,7 +157,7 @@ async fn osm_registry_full_lifecycle_on_sequencer() -> Result<()> {
     .await?;
     let entry = {
         let acc = ctx.wallet().get_account_public(germany_pda).await?;
-        decode_region_entry(acc.data.actor_state(program_account).as_ref())
+        decode_region_entry(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref())
             .context("decoding germany after A")?
     };
     assert_eq!(entry.region, "germany");
@@ -184,7 +184,7 @@ async fn osm_registry_full_lifecycle_on_sequencer() -> Result<()> {
     .await?;
     let entry = {
         let acc = ctx.wallet().get_account_public(germany_pda).await?;
-        decode_region_entry(acc.data.actor_state(program_account).as_ref())
+        decode_region_entry(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref())
             .context("decoding germany after B")?
     };
     assert_eq!(entry.mirrors.len(), 2, "history must be append-only");
@@ -208,7 +208,7 @@ async fn osm_registry_full_lifecycle_on_sequencer() -> Result<()> {
     .await?;
     let entry = {
         let acc = ctx.wallet().get_account_public(germany_pda).await?;
-        decode_region_entry(acc.data.actor_state(program_account).as_ref())
+        decode_region_entry(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref())
             .context("decoding germany after C")?
     };
     assert_eq!(entry.registrars().len(), 3, "adoption bar reached");
@@ -232,7 +232,7 @@ async fn osm_registry_full_lifecycle_on_sequencer() -> Result<()> {
             .wallet()
             .get_account_public(region_pda(&program_account, &r.region))
             .await?;
-        let e = decode_region_entry(acc.data.actor_state(program_account).as_ref())
+        let e = decode_region_entry(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref())
             .with_context(|| format!("decoding {} after batch", r.region))?;
         assert_eq!(e.mirrors.len(), 1);
         assert_eq!(e.mirrors[0].cid, r.cid);
@@ -243,7 +243,7 @@ async fn osm_registry_full_lifecycle_on_sequencer() -> Result<()> {
         .wallet()
         .get_account_public(region_pda(&program_account, "us/california"))
         .await?;
-    let e = decode_region_entry(acc.data.actor_state(program_account).as_ref())?;
+    let e = decode_region_entry(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref())?;
     assert_eq!(e.parent, "us");
     assert_eq!(e.level, 1);
 
@@ -254,7 +254,7 @@ async fn osm_registry_full_lifecycle_on_sequencer() -> Result<()> {
             .wallet()
             .get_account_public(registry_pda(&program_account))
             .await?;
-        decode_registry_state(acc.data.actor_state(program_account).as_ref())
+        decode_registry_state(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref())
             .context("decoding final RegistryState")?
     };
     assert_eq!(reg_state.region_count(), 4);

@@ -555,7 +555,7 @@ mod tests {
             pre_state: ActorState::default(),
             message: borsh::to_vec(&instruction).unwrap(),
         };
-        handle_message(&input, instruction);
+        let _ = handle_message(&input, instruction);
     }
 
     #[test]

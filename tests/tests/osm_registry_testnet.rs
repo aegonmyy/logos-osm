@@ -73,7 +73,7 @@ macro_rules! net_retry {
 }
 
 async fn send_and_await(
-    wallet: &mut WalletCore,
+    wallet: &mut WalletCore<sequencer_service_rpc::SequencerClient>,
     built: &logos_osm::registry::OsmTxBuilt,
     signer: &AccountId,
     program_account: AccountId,
@@ -122,7 +122,7 @@ fn registration(region: &str, cid: &str, version: u32, timestamp: u64) -> Region
     }
 }
 
-async fn new_public_account(wallet: &mut WalletCore, label: &str) -> Result<AccountId> {
+async fn new_public_account(wallet: &mut WalletCore<sequencer_service_rpc::SequencerClient>, label: &str) -> Result<AccountId> {
     let result = wallet::cli::execute_subcommand(
         wallet,
         Command::Account(AccountSubcommand::New(NewSubcommand::Public {
@@ -232,7 +232,7 @@ async fn osm_registry_lifecycle_on_public_testnet() -> Result<()> {
         let acc = wallet
             .get_account_public(registry_pda(&program_account))
             .await?;
-        decode_registry_state(acc.data.actor_state(program_account).as_ref())
+        decode_registry_state(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref())
             .context("decoding RegistryState after Init")?
     };
     assert_eq!(reg_state.initialized, 1);
@@ -259,7 +259,7 @@ async fn osm_registry_lifecycle_on_public_testnet() -> Result<()> {
     .await?;
     let entry = {
         let acc = wallet.get_account_public(germany_pda).await?;
-        decode_region_entry(acc.data.actor_state(program_account).as_ref()).context("decoding germany")?
+        decode_region_entry(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref()).context("decoding germany")?
     };
     assert_eq!(entry.region, "germany");
     assert_eq!(entry.parent, "");
@@ -288,7 +288,7 @@ async fn osm_registry_lifecycle_on_public_testnet() -> Result<()> {
         let acc = wallet
             .get_account_public(region_pda(&program_account, &r.region))
             .await?;
-        let e = decode_region_entry(acc.data.actor_state(program_account).as_ref())
+        let e = decode_region_entry(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref())
             .with_context(|| format!("decoding {} after batch", r.region))?;
         assert_eq!(e.mirrors.len(), 1);
         assert_eq!(e.mirrors[0].cid, r.cid);
@@ -297,7 +297,7 @@ async fn osm_registry_lifecycle_on_public_testnet() -> Result<()> {
     let acc = wallet
         .get_account_public(region_pda(&program_account, "us/california"))
         .await?;
-    let e = decode_region_entry(acc.data.actor_state(program_account).as_ref())?;
+    let e = decode_region_entry(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref())?;
     assert_eq!(e.parent, "us");
     assert_eq!(e.level, 1);
 
@@ -305,7 +305,7 @@ async fn osm_registry_lifecycle_on_public_testnet() -> Result<()> {
         let acc = wallet
             .get_account_public(registry_pda(&program_account))
             .await?;
-        decode_registry_state(acc.data.actor_state(program_account).as_ref())
+        decode_registry_state(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref())
             .context("decoding final RegistryState")?
     };
     assert_eq!(reg_state.region_count(), 3);

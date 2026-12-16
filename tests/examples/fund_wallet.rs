@@ -55,6 +55,7 @@ async fn main() -> Result<()> {
         dir.join("config.json"),
         dir.join("storage"),
         Some(overrides),
+        "testpw",
     )
     .context("opening existing wallet — run create_wallet first")?;
 
@@ -142,7 +143,7 @@ async fn main() -> Result<()> {
 /// inclusion. Mirrors `fund_account_from_genesis` but with a parameterized
 /// source account.
 async fn transfer_from(
-    wallet: &mut WalletCore,
+    wallet: &mut WalletCore<sequencer_service_rpc::SequencerClient>,
     sequencer_url: &str,
     source_id: AccountId,
     source_secret: &PublicAccountSecret,
@@ -186,8 +187,7 @@ async fn transfer_from(
     let after = wallet
         .get_account_public(target)
         .await?
-        .data
-        .native_balance()
+        .and_then(|a| a.data.native_balance().ok())
         .unwrap_or(0);
     anyhow::ensure!(
         after >= amount,

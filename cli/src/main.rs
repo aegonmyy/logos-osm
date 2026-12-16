@@ -224,6 +224,8 @@ struct TxCmd {
     program_account_hex: String,
     /// Account ids (32-byte hex each) in the order the guest's plan expects.
     accounts_hex: Vec<String>,
+    /// Index of the root account in `accounts_hex` (message recipient).
+    root: usize,
     /// The account that must sign (its signature sets `is_authorized` in the
     /// guest's account metadata).
     signer_hex: String,
@@ -307,9 +309,8 @@ async fn submit_register(
         ..Default::default()
     };
     println!("opening wallet at {} ...", dir.display());
-    let mut wallet = WalletCore::new_update_chain(config_path, storage_path, Some(overrides))
+    let mut wallet = WalletCore::new_update_chain(config_path, storage_path, Some(overrides), wallet_password)
         .with_context(|| format!("opening wallet at {}", dir.display()))?;
-    let _ = wallet_password; // reserved for when the wallet encrypts storage
 
     // Inline retry: the wallet/sequencer calls borrow `wallet`, so a closure-
     // based retry helper can't return the borrowed futures. Each transient
@@ -372,6 +373,7 @@ async fn fetch_entry(
         .get_account(region_pda(program_account, path))
         .await
         .with_context(|| format!("reading {path} from the sequencer"))?;
+    let Some(account) = account else { return Ok(None) };
     let shard = account.data.actor_state(*program_account);
     if shard.as_ref().is_empty() {
         return Ok(None);

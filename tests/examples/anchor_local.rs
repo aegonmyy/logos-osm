@@ -220,7 +220,7 @@ async fn main() -> Result<()> {
             .wallet()
             .get_account_public(region_pda(&program_account, r))
             .await?;
-        let entry = decode_region_entry(acc.data.actor_state(program_account).as_ref())
+        let entry = decode_region_entry(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref())
             .with_context(|| format!("decoding the on-chain entry for {r}"))?;
         let mirror_count = entry.mirrors.len();
         let latest = entry.latest_mirror();

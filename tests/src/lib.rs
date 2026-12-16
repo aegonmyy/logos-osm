@@ -26,7 +26,7 @@ use wallet::{program_facades::program_loader::ProgramLoader, WalletCore};
 /// `payer` must be an existing funded account: a freshly claimed account
 /// cannot pay for its own claim.
 pub async fn deploy_program(
-    wallet_core: &mut WalletCore,
+    wallet_core: &mut WalletCore<sequencer_service_rpc::SequencerClient>,
     bytecode: Vec<u8>,
     payer: AccountId,
 ) -> Result<AccountId> {
@@ -89,14 +89,13 @@ macro_rules! net_retry {
 /// the alternative, transacting from the genesis account directly, races every
 /// other builder on the network.
 pub async fn fund_account_from_genesis(
-    wallet: &mut WalletCore,
+    wallet: &mut WalletCore<sequencer_service_rpc::SequencerClient>,
     sequencer_url: &str,
     target: AccountId,
     amount: u128,
 ) -> Result<()> {
     let before = net_retry!(wallet.get_account_public(target), "fund-balance")
-        .data
-        .native_balance()
+        .and_then(|a| a.data.native_balance().ok())
         .unwrap_or(0);
     if before >= amount {
         return Ok(());
@@ -118,8 +117,7 @@ pub async fn fund_account_from_genesis(
             wallet.get_account_public(acc.account_id),
             "fund-src-balance"
         )
-        .data
-        .native_balance()
+        .and_then(|a| a.data.native_balance().ok())
         .unwrap_or(0);
         if bal >= amount {
             chosen = Some(i);
@@ -185,8 +183,7 @@ pub async fn fund_account_from_genesis(
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
     let after = net_retry!(wallet.get_account_public(target), "fund-balance-after")
-        .data
-        .native_balance()
+        .and_then(|a| a.data.native_balance().ok())
         .unwrap_or(0);
     anyhow::ensure!(
         after > before,
