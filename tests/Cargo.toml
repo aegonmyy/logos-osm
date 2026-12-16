@@ -35,6 +35,6 @@ osm-registry = { path = "../methods/osm-host" }
 osm-core = { path = "../methods/osm-core" }
 # `prove` enables the local executor, which the cycle-profile test uses to
 # measure real guest cycle counts per instruction (CU costs, docs/CU_COSTS.md).
-risc0-zkvm = { version = "=3.0.5", default-features = false, features = ["std", "prove"] }
+risc0-zkvm = { version = "3.0.6", default-features = false, features = ["std", "prove"] }
 tempfile.workspace = true
 hex.workspace = true
