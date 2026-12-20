@@ -1521,8 +1521,9 @@ fn op_sign_tx(args: &Value) -> *mut c_char {
             seq_poll_timeout: Some(Duration::from_secs(3)),
             ..Default::default()
         };
-        let mut wallet = WalletCore::new_update_chain(config_path, storage_path, Some(overrides), &pw)
-            .map_err(|e| format!("opening wallet: {e:#}"))?;
+        let mut wallet =
+            WalletCore::new_update_chain(config_path, storage_path, Some(overrides), &pw)
+                .map_err(|e| format!("opening wallet: {e:#}"))?;
         rt().block_on(async move {
             wallet
                 .sync_to_latest_block()
@@ -1530,11 +1531,7 @@ fn op_sign_tx(args: &Value) -> *mut c_char {
                 .map_err(|e| format!("wallet sync: {e:#}"))?;
             let mentions = built.mentions();
             let h = wallet
-                .send_pub_tx(
-                    mentions,
-                    built.root,
-                    built.instruction.clone(),
-                )
+                .send_pub_tx(mentions, built.root, built.instruction.clone())
                 .await
                 .map_err(|e| format!("send_tx: {e:?}"))?;
             // Poll for inclusion (up to 120 s).
@@ -1746,7 +1743,13 @@ fn op_wallet_status(args: &Value) -> *mut c_char {
 async fn wallet_account_or_err(
     mut wallet: WalletCore<sequencer_service_rpc::SequencerClient>,
     label: &str,
-) -> Result<(lee_core::account::AccountId, WalletCore<sequencer_service_rpc::SequencerClient>), String> {
+) -> Result<
+    (
+        lee_core::account::AccountId,
+        WalletCore<sequencer_service_rpc::SequencerClient>,
+    ),
+    String,
+> {
     use wallet::cli::{
         account::{AccountSubcommand, NewSubcommand},
         Command, SubcommandReturnValue,

@@ -19,7 +19,6 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use lee_core::account::AccountId;
 use logos_osm::regions::{Level, REGIONS};
 use logos_osm::registry::{
     build_init, build_register_region, build_register_regions_batch, region_pda, OsmTxBuilt,
@@ -274,7 +273,6 @@ async fn submit_register(
     wallet_password: &str,
     sequencer_url: &str,
     built: &OsmTxBuilt,
-    signer: &AccountId,
     label: &str,
 ) -> Result<()> {
     let dir = wallet_dir.unwrap_or_else(|| {
@@ -309,8 +307,9 @@ async fn submit_register(
         ..Default::default()
     };
     println!("opening wallet at {} ...", dir.display());
-    let mut wallet = WalletCore::new_update_chain(config_path, storage_path, Some(overrides), wallet_password)
-        .with_context(|| format!("opening wallet at {}", dir.display()))?;
+    let mut wallet =
+        WalletCore::new_update_chain(config_path, storage_path, Some(overrides), wallet_password)
+            .with_context(|| format!("opening wallet at {}", dir.display()))?;
 
     // Inline retry: the wallet/sequencer calls borrow `wallet`, so a closure-
     // based retry helper can't return the borrowed futures. Each transient
@@ -342,11 +341,7 @@ async fn submit_register(
     println!("sending {label} transaction ...");
     let mentions = built.mentions();
     let h = wallet
-        .send_pub_tx(
-            mentions,
-            built.root,
-            built.instruction.clone(),
-        )
+        .send_pub_tx(mentions, built.root, built.instruction.clone())
         .await
         .map_err(|e| anyhow::anyhow!("{label} send failed: {e:?}"))?;
     println!("submitted (tx {h}); awaiting inclusion ...");
@@ -373,7 +368,9 @@ async fn fetch_entry(
         .get_account(region_pda(program_account, path))
         .await
         .with_context(|| format!("reading {path} from the sequencer"))?;
-    let Some(account) = account else { return Ok(None) };
+    let Some(account) = account else {
+        return Ok(None);
+    };
     let shard = account.data.actor_state(*program_account);
     if shard.as_ref().is_empty() {
         return Ok(None);
@@ -598,7 +595,6 @@ async fn main() -> Result<()> {
                         &wallet_password,
                         &sequencer,
                         &built,
-                        &registrar,
                         "RegisterRegion",
                     )
                     .await?;
@@ -651,7 +647,6 @@ async fn main() -> Result<()> {
                         &wallet_password,
                         &sequencer,
                         &built,
-                        &registrar,
                         "RegisterRegionsBatch",
                     )
                     .await?;

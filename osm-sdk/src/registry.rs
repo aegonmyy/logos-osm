@@ -221,7 +221,9 @@ pub async fn resolve_region(
         .await
         .map_err(|e| anyhow::anyhow!("reading {region_path} from the sequencer: {e}"))?;
 
-    let Some(account) = account else { return Ok(None) };
+    let Some(account) = account else {
+        return Ok(None);
+    };
     let shard = account.data.actor_state(*program_account);
     if shard.as_ref().is_empty() {
         return Ok(None);
@@ -261,7 +263,9 @@ pub async fn resolve_regions_bulk(
                         .get_account(region_pda(&prog, path))
                         .await
                         .map_err(|e| anyhow::anyhow!("reading {path} from the sequencer: {e}"))?;
-                    let Some(account) = account else { return Ok(None) };
+                    let Some(account) = account else {
+                        return Ok(None);
+                    };
                     let shard = account.data.actor_state(prog);
                     if shard.as_ref().is_empty() {
                         return Ok(None);

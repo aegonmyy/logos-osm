@@ -87,8 +87,8 @@ fn run_delivery(input: &ReceiveInput) -> Result<(Measured, Transition)> {
         .journal
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("session produced no journal"))?;
-    let payload = from_frame(&journal.bytes)
-        .ok_or_else(|| anyhow::anyhow!("malformed journal frame"))?;
+    let payload =
+        from_frame(&journal.bytes).ok_or_else(|| anyhow::anyhow!("malformed journal frame"))?;
     Ok((measured, borsh::from_slice(payload)?))
 }
 
@@ -122,10 +122,7 @@ fn run_scenario(
             receiver: sync.to,
             from: Some(receiver),
             grants: sync.grants.clone(),
-            pre_state: states
-                .get(&sync.to.account_id)
-                .cloned()
-                .unwrap_or_default(),
+            pre_state: states.get(&sync.to.account_id).cloned().unwrap_or_default(),
             message: sync.message.clone(),
         };
         let (m, sub_transition) = run_delivery(&sub)?;
@@ -141,7 +138,10 @@ fn report(label: &str, root: Measured, sync: Measured) {
     let total = root.add(sync);
     println!(
         "{label:<34}: root {:>9}u/{:>9}t  sync {:>9}u/{:>9}t  total {:>10} cycles",
-        root.user_cycles, root.total_cycles, sync.user_cycles, sync.total_cycles,
+        root.user_cycles,
+        root.total_cycles,
+        sync.user_cycles,
+        sync.total_cycles,
         total.total_cycles
     );
 }

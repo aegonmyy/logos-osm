@@ -9,8 +9,8 @@ use lee::public_transaction::{Message, WitnessSet};
 use lee::signature::Signer;
 use lee::{AccountId, Authority, FeeDeclaration, PublicTransaction};
 use lee_core::account::Actor;
-use lee_core::signing_key::KeyType;
 use lee_core::native_token;
+use lee_core::signing_key::KeyType;
 use program_loader_core::MAX_SEGMENT_DATA_LEN;
 use sequencer_service_rpc::{RpcClient as _, SequencerClientBuilder};
 use wallet::{program_facades::program_loader::ProgramLoader, WalletCore};
@@ -162,7 +162,10 @@ pub async fn fund_account_from_genesis(
     )
     .context("building the genesis transfer")?;
     let signer = Signer::new(&source.secret, nonce, KeyType::Schnorr, KeyType::Schnorr);
-    let zone = wallet.zone().await.map_err(|e| anyhow::anyhow!("zone: {e:?}"))?;
+    let zone = wallet
+        .zone()
+        .await
+        .map_err(|e| anyhow::anyhow!("zone: {e:?}"))?;
     let witness_set = WitnessSet::sign(&message, &zone, &[signer]);
     let tx = LeeTransaction::Public(PublicTransaction::new(message, witness_set));
 

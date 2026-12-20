@@ -93,14 +93,8 @@ fn require_in_set(path: &str) -> (&'static str, u8) {
 /// declares the signer as an authorizing mention selecting this program's
 /// actor state; the runtime turns that signature into this grant.
 fn require_signer(input: &ReceiveInput, signer: [u8; 32], what: &str) {
-    let actor = Actor::new(
-        AccountId::new(signer),
-        input.receiver.program_account_id,
-    );
-    assert!(
-        input.grants.contains(&actor),
-        "{what}: registrar must sign"
-    );
+    let actor = Actor::new(AccountId::new(signer), input.receiver.program_account_id);
+    assert!(input.grants.contains(&actor), "{what}: registrar must sign");
 }
 
 /// Assert this delivery reached the registry actor of this program.
@@ -208,10 +202,7 @@ fn register(
     let program = input.receiver.program_account_id;
     let mut response = Response::set_state(ActorState::from(&st));
     for registration in registrations {
-        let region_actor = Actor::new(
-            region_pda_id(&program, &registration.region),
-            program,
-        );
+        let region_actor = Actor::new(region_pda_id(&program, &registration.region), program);
         response = response.send(SyncMessage::new(
             region_actor,
             &Instruction::AppendMirror {
@@ -258,7 +249,8 @@ fn append_mirror(
             mirrors: Vec::new(),
         }
     } else {
-        let e = RegionEntry::try_from(&input.pre_state).expect("region actor holds a different shape");
+        let e =
+            RegionEntry::try_from(&input.pre_state).expect("region actor holds a different shape");
         assert_eq!(
             e.region, path,
             "RegisterRegion: region account holds a different region"
@@ -348,10 +340,7 @@ mod tests {
                 receiver: sync.to,
                 from: Some(receiver),
                 grants: sync.grants.clone(),
-                pre_state: states
-                    .get(&sync.to.account_id)
-                    .cloned()
-                    .unwrap_or_default(),
+                pre_state: states.get(&sync.to.account_id).cloned().unwrap_or_default(),
                 message: sync.message.clone(),
             };
             let sub_response = handle_message(&sub, msg);
@@ -387,11 +376,7 @@ mod tests {
     #[test]
     fn init_binds_owner() {
         let mut states = HashMap::new();
-        run(
-            Some(OWNER),
-            Instruction::Init { owner: OWNER },
-            &mut states,
-        );
+        run(Some(OWNER), Instruction::Init { owner: OWNER }, &mut states);
         let st = registry_state(&states);
         assert_eq!(st.owner, OWNER);
         assert_eq!(st.initialized, 1);

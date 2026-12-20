@@ -136,7 +136,10 @@ fn parse_account(hex: &str) -> Result<AccountId> {
     Ok(AccountId::new(bytes))
 }
 
-async fn new_account(wallet: &mut WalletCore<sequencer_service_rpc::SequencerClient>, label: &str) -> Result<AccountId> {
+async fn new_account(
+    wallet: &mut WalletCore<sequencer_service_rpc::SequencerClient>,
+    label: &str,
+) -> Result<AccountId> {
     use wallet::cli::{
         account::{AccountSubcommand, NewSubcommand},
         Command, SubcommandReturnValue,
@@ -159,16 +162,11 @@ async fn new_account(wallet: &mut WalletCore<sequencer_service_rpc::SequencerCli
 async fn send_and_await(
     wallet: &mut WalletCore<sequencer_service_rpc::SequencerClient>,
     built: &logos_osm::registry::OsmTxBuilt,
-    signer: &AccountId,
     label: &str,
 ) -> Result<()> {
     let mentions = built.mentions();
     let h = wallet
-        .send_pub_tx(
-            mentions,
-            built.root,
-            built.instruction.clone(),
-        )
+        .send_pub_tx(mentions, built.root, built.instruction.clone())
         .await
         .map_err(|e| anyhow::anyhow!("{label} send failed: {e:?}"))?;
     net_retry!(wallet.poll_transaction(h), format!("{label}-poll"));
@@ -283,12 +281,17 @@ async fn main() -> Result<()> {
         wallet.get_account_public(registry_pda(&program_account)),
         "read-registry"
     );
-    if reg_acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).is_empty() {
+    if reg_acc
+        .as_ref()
+        .map_or_else(lee_core::account::ActorState::empty, |a| {
+            a.data.actor_state(program_account).clone()
+        })
+        .is_empty()
+    {
         println!("Init: binding the registry owner...");
         send_and_await(
             &mut wallet,
             &build_init(&program_account, &registrar),
-            &registrar,
             "Init",
         )
         .await?;
@@ -371,7 +374,12 @@ async fn main() -> Result<()> {
                 wallet.get_account_public(region_pda(&program_account, r)),
                 format!("precheck-{r}")
             );
-            let has_entry = !acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).is_empty();
+            let has_entry = !acc
+                .as_ref()
+                .map_or_else(lee_core::account::ActorState::empty, |a| {
+                    a.data.actor_state(program_account).clone()
+                })
+                .is_empty();
             if !has_entry {
                 let checksum: [u8; 16] = hex::decode(md5)?.try_into().map_err(|v: Vec<u8>| {
                     anyhow::anyhow!("md5 must be 16 bytes, got {}", v.len())
@@ -403,7 +411,7 @@ async fn main() -> Result<()> {
         let names: Vec<&str> = chunk.iter().map(|(n, _)| n.as_str()).collect();
         println!("registering batch {}: {}", i + 1, names.join(", "));
         let built = build_register_regions_batch(&program_account, &registrar, &regs);
-        send_and_await(&mut wallet, &built, &registrar, &format!("batch {}", i + 1)).await?;
+        send_and_await(&mut wallet, &built, &format!("batch {}", i + 1)).await?;
     }
 
     // ---- verify every requested region reads back from the chain ----
@@ -419,8 +427,14 @@ async fn main() -> Result<()> {
             wallet.get_account_public(region_pda(&program_account, r)),
             format!("read-{r}")
         );
-        let entry = decode_region_entry(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref())
-            .with_context(|| format!("decoding the on-chain entry for {r}"))?;
+        let entry = decode_region_entry(
+            acc.as_ref()
+                .map_or_else(lee_core::account::ActorState::empty, |a| {
+                    a.data.actor_state(program_account).clone()
+                })
+                .as_ref(),
+        )
+        .with_context(|| format!("decoding the on-chain entry for {r}"))?;
         let ok = entry.mirrors.iter().any(|m| &m.cid == cid);
         if !ok {
             failures += 1;

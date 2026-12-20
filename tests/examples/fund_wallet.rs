@@ -22,8 +22,8 @@ use lee::public_transaction::{Message, WitnessSet};
 use lee::signature::{PublicAccountSecret, Signer};
 use lee::{AccountId, Authority, FeeDeclaration, PublicTransaction};
 use lee_core::account::Actor;
-use lee_core::signing_key::KeyType;
 use lee_core::native_token;
+use lee_core::signing_key::KeyType;
 use osm_integration_tests::GENESIS_FUND_AMOUNT;
 use sequencer_service_rpc::{RpcClient as _, SequencerClientBuilder};
 use testnet_initial_state::initial_pub_accounts_private_keys;
@@ -166,7 +166,10 @@ async fn transfer_from(
     )
     .context("building the transfer")?;
     let signer = Signer::new(source_secret, nonce, KeyType::Schnorr, KeyType::Schnorr);
-    let zone = wallet.zone().await.map_err(|e| anyhow::anyhow!("zone: {e:?}"))?;
+    let zone = wallet
+        .zone()
+        .await
+        .map_err(|e| anyhow::anyhow!("zone: {e:?}"))?;
     let witness_set = WitnessSet::sign(&message, &zone, &[signer]);
     let tx = LeeTransaction::Public(PublicTransaction::new(message, witness_set));
 

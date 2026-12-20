@@ -62,17 +62,12 @@ async fn new_public_account(ctx: &mut TestContext, label: &str) -> Result<Accoun
 async fn send_and_await(
     ctx: &mut TestContext,
     built: &logos_osm::registry::OsmTxBuilt,
-    signer: &AccountId,
     label: &str,
 ) -> Result<()> {
     let mentions = built.mentions();
     let h = ctx
         .wallet_mut()
-        .send_pub_tx(
-            mentions,
-            built.root,
-            built.instruction.clone(),
-        )
+        .send_pub_tx(mentions, built.root, built.instruction.clone())
         .await
         .map_err(|e| anyhow::anyhow!("{label} send_pub_tx failed: {e:?}"))?;
     ctx.wallet_mut()
@@ -158,13 +153,7 @@ async fn main() -> Result<()> {
 
     // ---- Init ----
     println!("Init: binding the registry owner...");
-    send_and_await(
-        &mut ctx,
-        &build_init(&program_account, &registrar),
-        &registrar,
-        "Init",
-    )
-    .await?;
+    send_and_await(&mut ctx, &build_init(&program_account, &registrar), "Init").await?;
 
     // ---- host every region (real Codex + real Geofabrik PBFs) ----
     let client = OsmClient::new(CodexStorage::new(&codex_url), dir.join("cache"));
@@ -209,7 +198,7 @@ async fn main() -> Result<()> {
         let names: Vec<&str> = chunk.iter().map(|(n, _)| n.as_str()).collect();
         println!("registering batch {}: {}", i + 1, names.join(", "));
         let built = build_register_regions_batch(&program_account, &registrar, &regs);
-        send_and_await(&mut ctx, &built, &registrar, &format!("batch {}", i + 1)).await?;
+        send_and_await(&mut ctx, &built, &format!("batch {}", i + 1)).await?;
     }
 
     // ---- verify readback ----
@@ -220,8 +209,14 @@ async fn main() -> Result<()> {
             .wallet()
             .get_account_public(region_pda(&program_account, r))
             .await?;
-        let entry = decode_region_entry(acc.as_ref().map_or_else(lee_core::account::ActorState::empty, |a| a.data.actor_state(program_account).clone()).as_ref())
-            .with_context(|| format!("decoding the on-chain entry for {r}"))?;
+        let entry = decode_region_entry(
+            acc.as_ref()
+                .map_or_else(lee_core::account::ActorState::empty, |a| {
+                    a.data.actor_state(program_account).clone()
+                })
+                .as_ref(),
+        )
+        .with_context(|| format!("decoding the on-chain entry for {r}"))?;
         let mirror_count = entry.mirrors.len();
         let latest = entry.latest_mirror();
         println!(
