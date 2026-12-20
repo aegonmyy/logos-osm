@@ -302,8 +302,12 @@ jobs:
         # dlopen'd library that Basecamp needs at runtime.
         run: |
           set -euo pipefail
-          LGX=$(nix build .#osm-lgx --print-out-paths --no-link)
+          # `nix build .#osm-lgx` yields a directory whose payload is the
+          # bundle itself (same path scripts/smoke_lgx.sh extracts).
+          LGX_DIR=$(nix build .#osm-lgx --print-out-paths --no-link)
+          LGX="$LGX_DIR/logos-osm-module-lib.lgx"
           echo "Checking $LGX"
+          [ -f "$LGX" ] || { echo "::error::no .lgx bundle in $LGX_DIR"; exit 1; }
           CONTENTS=$(tar tzf "$LGX")
           MISSING=0
           for FILE in liblogos_osm.so liblogos_osm.dylib logos_osm.dll; do
