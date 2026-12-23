@@ -379,7 +379,7 @@ impl GeofabrikClient {
                     if let Some(v) = candidate.version {
                         return Some(v);
                     }
-                    return Some((y as u32) * 10000 + (m as u32) * 100 + d as u32);
+                    return Some((y as u32) * 10000 + m * 100 + d);
                 }
             }
         }

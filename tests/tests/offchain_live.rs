@@ -279,9 +279,9 @@ async fn run_lifecycle<S: Storage + 'static>(
         .fetch_snapshot("germany", &snap.cid, &snap.checksum, true)
         .await
         .context("fetch germany from storage")?;
-    assert_eq!(fetched.md5, snap.checksum, "fetched snapshot re-verifies");
+    assert_eq!(fetched.download.md5, snap.checksum, "fetched snapshot re-verifies");
     let summary = client
-        .import_local("germany", &fetched.path)
+        .import_local("germany", &fetched.download.path)
         .await
         .context("import")?;
     assert_eq!(summary.blobs, 2, "OSMHeader + OSMData");
