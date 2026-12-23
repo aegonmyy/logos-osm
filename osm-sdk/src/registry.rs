@@ -512,8 +512,9 @@ mod tests {
         for (mention, acct) in mentions.iter().zip(built.accounts.iter()) {
             assert_eq!(mention.actor().account_id, *acct);
             assert_eq!(mention.actor().program_account_id, prog());
-            // Only the registrar authorizes; PDAs are declared unsigned.
-            assert_eq!(mention.authorizes, *acct == registrar());
+            // The registrar authorizes by signature; PDAs authorize by
+            // seed evidence, which is what admits a brand-new region PDA.
+            assert!(mention.authorizes);
         }
     }
 
