@@ -6,8 +6,8 @@ puts that same map data on the Logos network instead, with each region's
 checksum pinned on-chain so anyone can host a copy, verify it hasn't been
 tampered with, and fetch it without trusting a single server.
 
-25 regions across 25 countries are live on the Logos testnet right now. The
-registry is deployed on testnet v0.3, and each region's map data is stored on
+26 regions across 25 countries are live on the Logos testnet right now. The
+registry is deployed on testnet v0.4, and each region's map data is stored on
 a Logos Storage node with its checksum recorded on-chain. You can browse the
 registry, fetch any region, and verify the data yourself without a wallet.
 
@@ -89,8 +89,8 @@ product.
 One RISC0 guest (`methods/osm/src/bin/osm_registry.rs`), an LEZ v0.4 actor
 (`lee_core::actor_entrypoint!`): the registry PDA is the root actor and
 sync-messages each region PDA, which appends mirrors only for messages from
-its own program's registry. The v0.4 port below is built and unit-tested but
-not yet deployed; the live deployment further down is still v0.3.
+its own program's registry. The v0.4 deployment below went live on
+2026-12-23.
 
 - `Init { owner }` - one-time registry initialization.
 - `RegisterRegion { registrar, registration }` - append one mirror to one region PDA; the guest checks the registrar's grant.
@@ -109,37 +109,37 @@ e4a00dc9c4123cc18bd13ca1e0597cdf6e7d145f51084d11cb3b6404083e324d
 Rebuild path: `tools/guest-builder` (needs the risc0 toolchain; CI embeds
 the committed artifact instead).
 
-### Deployed on the public LEZ testnet (v0.3)
+### Deployed on the public LEZ testnet (v0.4)
 
-The registry is live on Logos testnet v0.3 with **25 verified region entries
-across 25 countries**. Each entry has its Geofabrik MD5 and Logos Storage CID
-recorded on-chain, and each hosted blob can be fetched and hash-verified from
+The registry is live on Logos testnet v0.4 with **26 verified region entries
+across 25 countries**, deployed 2026-12-23. Each entry has its Geofabrik
+MD5 and Logos Storage CID recorded on-chain, and each hosted blob can be fetched and hash-verified from
 a publicly reachable storage node.
 
 | Item | Value |
 |---|---|
 | Sequencer | `https://testnet.lez.logos.co` |
-| Program account | [`D3f2BijChudS9Y1BKa4XVfVbZjmkzgGzdZjQGkDz1BVt`](https://explorer.testnet.lez.logos.co/account/D3f2BijChudS9Y1BKa4XVfVbZjmkzgGzdZjQGkDz1BVt) |
-| Program account (hex) | `b2fa65027d9b2540d4ac2aa4e0a38040ac03604c2201930592c547f3d65ecb43` |
-| Guest image ID | `c272ec3c2fe93c809d0381533511aff676e4667cbefb52eb150cca30fba98e79` |
-| Registrar (signer) | `4287ea6f05d6736f5ae9167a6f3dd46ef858aee54aba295cd547117e53e204b4` |
+| Program account | [`GUeHm9sxNucLvddwe8nbbbuzG6ZTyGkyhVFhykGmFaz3`](https://explorer.testnet.lez.logos.co/account/GUeHm9sxNucLvddwe8nbbbuzG6ZTyGkyhVFhykGmFaz3) |
+| Program account (hex) | `e5f426063b8c8092fecb95f6459cbe728df5879574245bcca252cb1ce5842ca0` |
+| Guest image ID | `e4a00dc9c4123cc18bd13ca1e0597cdf6e7d145f51084d11cb3b6404083e324d` |
+| Registrar (signer) | `e3762264a88c01d6c55edb753653bfe54a609b089937779152143ba503c6b1df` (`GJv2WVZARxHgv7ivuRsppmtTLQmeYoVbMs3h7RdkvcVc`) |
 | Public storage node | `http://185.227.110.22` (read-only, writes blocked) |
 | Hosted blobs | 29 PBF snapshots (42 total including test artifacts) |
 
-#### Registered regions (25 entries, 25 countries)
+#### Registered regions (26 entries, 25 countries)
 
-24 country-level entries: Switzerland, Denmark, Portugal, Greece, Hungary,
+25 country-level entries: Switzerland, Denmark, Portugal, Greece, Hungary,
 Romania, Bulgaria, Belarus, Mexico, South Korea, Thailand, Vietnam,
 Philippines, Pakistan, Bangladesh, Iran, Argentina, Colombia, Peru, Chile,
 South Africa, Egypt, Kenya, Morocco, Ethiopia.
 
-1 subregion: `china/henan` (3 mirrors, versions 20261106, 20261108 and
-20261109. The latest is the current snapshot on the storage node.)
+1 subregion: `china/henan` (1 mirror, version 20261109, the current
+snapshot on the storage node.)
 
 Read any entry directly from the chain:
 
 ```sh
-osm --program-account D3f2BijChudS9Y1BKa4XVfVbZjmkzgGzdZjQGkDz1BVt \
+osm --program-account GUeHm9sxNucLvddwe8nbbbuzG6ZTyGkyhVFhykGmFaz3 \
    --sequencer https://testnet.lez.logos.co \
    lookup --region china/henan
 ```
@@ -152,7 +152,8 @@ curl -o henan.osm.pbf \
 md5sum henan.osm.pbf   # should match the on-chain checksum
 ```
 
-Testnet 0.4 deployment is pending the network launch (around 2026-11-30).
+The earlier v0.3 deployment did not carry over to the v0.4 testnet; the
+entries above were re-registered against the existing hosted mirrors.
 
 ## Setup
 
@@ -226,7 +227,7 @@ Set your environment variables:
 
 ```sh
 export OSM_STORAGE_URL=http://127.0.0.1:8080
-export OSM_PROGRAM_ACCOUNT=D3f2BijChudS9Y1BKa4XVfVbZjmkzgGzdZjQGkDz1BVt
+export OSM_PROGRAM_ACCOUNT=GUeHm9sxNucLvddwe8nbbbuzG6ZTyGkyhVFhykGmFaz3
 export OSM_SEQUENCER=https://testnet.lez.logos.co
 ```
 
@@ -286,7 +287,7 @@ If you prefer a GUI over the CLI, install the modules in
    ```
    Storage URL:  your local Codex node (e.g. http://127.0.0.1:8080)
    Sequencer:    https://testnet.lez.logos.co
-   Program:      D3f2BijChudS9Y1BKa4XVfVbZjmkzgGzdZjQGkDz1BVt
+   Program:      GUeHm9sxNucLvddwe8nbbbuzG6ZTyGkyhVFhykGmFaz3
    ```
 
 The app has three tabs: Host/Registrar (host and register regions), Regions
