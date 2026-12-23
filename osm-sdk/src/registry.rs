@@ -80,6 +80,11 @@ pub struct OsmTxBuilt {
     pub program_account_id: AccountId,
     /// Account ids declared by the transaction, root first.
     pub accounts: Vec<AccountId>,
+    /// PDA admission seed per declared account, parallel to `accounts`:
+    /// `Some(seed)` for the registry and region PDAs, `None` for the
+    /// signer. A brand-new region PDA is admitted to the transaction only
+    /// when its mention carries the seed; without it simulation reverts
+    /// with "declared public but not admitted".
     /// Index of the root actor (the registry PDA) in `accounts`.
     pub root: usize,
     /// The account that must sign (owner for Init, registrar otherwise).
@@ -96,15 +101,24 @@ impl OsmTxBuilt {
     }
 
     /// The wallet mentions for submission: the signer signs selecting this
-    /// program's actor state (producing the grant the guest asserts), every
-    /// other account is referenced unsigned under the same program.
+    /// program's actor state (producing the grant the guest asserts); the
+    /// registry and region PDAs are mentioned as public PDAs carrying
+    /// their admission seeds, so a region account that does not exist yet
+    /// is admitted and created by the transaction instead of reverting
+    /// simulation as "declared public but not admitted".
     #[must_use]
     pub fn mentions(&self) -> Vec<AccountMention> {
         self.accounts
             .iter()
-            .map(|a| {
+            .zip(self.seeds.iter())
+            .map(|(a, seed)| {
                 let identity = if *a == self.signer {
                     AccountIdentity::Public(*a)
+                } else if let Some(seed) = seed {
+                    AccountIdentity::PublicPda {
+                        program: self.program_account_id,
+                        seed: PdaSeed::new(*seed),
+                    }
                 } else {
                     AccountIdentity::PublicNoSign(*a)
                 };
@@ -124,6 +138,7 @@ pub fn build_init(program_account: &AccountId, owner: &AccountId) -> OsmTxBuilt 
     OsmTxBuilt {
         program_account_id: *program_account,
         accounts: vec![registry_pda(program_account), *owner],
+        seeds: vec![Some(REGISTRY_SEED), None],
         root: 0,
         signer: *owner,
         instruction: words(&Instruction::Init {
@@ -144,6 +159,11 @@ pub fn build_register_region(
             registry_pda(program_account),
             region_pda(program_account, &registration.region),
             *registrar,
+        ],
+        seeds: vec![
+            Some(REGISTRY_SEED),
+            Some(osm_core::region_seed(&registration.region)),
+            None,
         ],
         root: 0,
         signer: *registrar,
@@ -167,12 +187,15 @@ pub fn build_register_regions_batch(
         registrations.len()
     );
     let mut accounts = vec![registry_pda(program_account), *registrar];
+    let mut seeds = vec![Some(REGISTRY_SEED), None];
     for r in registrations {
         accounts.push(region_pda(program_account, &r.region));
+        seeds.push(Some(osm_core::region_seed(&r.region)));
     }
     OsmTxBuilt {
         program_account_id: *program_account,
         accounts,
+        seeds,
         root: 0,
         signer: *registrar,
         instruction: words(&Instruction::RegisterRegionsBatch {
@@ -535,5 +558,40 @@ mod tests {
         assert_eq!(out[1].0, "france");
         assert!(out[0].1.is_err());
         assert!(out[1].1.is_err());
+    }
+
+    #[test]
+    fn mentions_carry_pda_admission_seeds() {
+        // A brand-new region PDA is admitted only when its mention carries
+        // the seed; plain PublicNoSign mentions revert simulation with
+        // "declared public but not admitted". Every PDA mention in every
+        // built transaction must therefore be a PublicPda identity whose
+        // derived account equals the declared account.
+        let check = |built: &OsmTxBuilt| {
+            let mentions = built.mentions();
+            assert_eq!(mentions.len(), built.accounts.len());
+            for (mention, account) in mentions.iter().zip(built.accounts.iter()) {
+                assert_eq!(mention.identity.account_id(), *account);
+                if *account == built.signer {
+                    assert!(matches!(mention.identity, AccountIdentity::Public(_)));
+                } else {
+                    assert!(
+                        matches!(mention.identity, AccountIdentity::PublicPda { .. }),
+                        "PDA mention for {account} must carry its admission seed"
+                    );
+                }
+            }
+        };
+        check(&build_init(&prog(), &registrar()));
+        check(&build_register_region(
+            &prog(),
+            &registrar(),
+            &registration("nigeria"),
+        ));
+        let regs: Vec<RegionRegistration> = ["nigeria", "china/henan", "ethiopia"]
+            .iter()
+            .map(|p| registration(p))
+            .collect();
+        check(&build_register_regions_batch(&prog(), &registrar(), &regs));
     }
 }
