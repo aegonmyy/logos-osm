@@ -139,13 +139,6 @@ pub use {
     risc0_circuit_rv32im::trace::{TraceCallback, TraceEvent},
 };
 
-#[cfg(all(unix, feature = "client"))]
-#[cfg(not(target_os = "zkvm"))]
-pub use self::host::client::prove::default::DefaultProver;
-
-// (Windows: the DefaultProver re-export is unix-only; see
-//  host/client/prove/default.rs.)
-
 /// TODO
 #[cfg(not(target_os = "zkvm"))]
 #[cfg(feature = "client")]
