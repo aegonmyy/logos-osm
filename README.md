@@ -111,8 +111,8 @@ the committed artifact instead).
 
 ### Deployed on the public LEZ testnet (v0.4)
 
-The registry is live on Logos testnet v0.4 with **26 verified region entries
-across 25 countries**, deployed 2026-12-23. Each entry has its Geofabrik
+The registry is live on Logos testnet v0.4 with **27 verified region entries
+across 26 countries**, deployed 2026-12-23. Each entry has its Geofabrik
 MD5 and Logos Storage CID recorded on-chain, and each hosted blob can be fetched and hash-verified from
 a publicly reachable storage node.
 
@@ -123,18 +123,22 @@ a publicly reachable storage node.
 | Program account (hex) | `e5f426063b8c8092fecb95f6459cbe728df5879574245bcca252cb1ce5842ca0` |
 | Guest image ID | `e4a00dc9c4123cc18bd13ca1e0597cdf6e7d145f51084d11cb3b6404083e324d` |
 | Registrar (signer) | `e3762264a88c01d6c55edb753653bfe54a609b089937779152143ba503c6b1df` (`GJv2WVZARxHgv7ivuRsppmtTLQmeYoVbMs3h7RdkvcVc`) |
-| Public storage node | `http://185.227.110.22` (read-only, writes blocked) |
+| Public storage node | `http://185.22.110.22` (read-only, writes blocked) |
 | Hosted blobs | 29 PBF snapshots (42 total including test artifacts) |
 
-#### Registered regions (26 entries, 25 countries)
+#### Registered regions (27 entries, 26 countries)
 
-25 country-level entries: Switzerland, Denmark, Portugal, Greece, Hungary,
+26 country-level entries: Switzerland, Denmark, Portugal, Greece, Hungary,
 Romania, Bulgaria, Belarus, Mexico, South Korea, Thailand, Vietnam,
 Philippines, Pakistan, Bangladesh, Iran, Argentina, Colombia, Peru, Chile,
-South Africa, Egypt, Kenya, Morocco, Ethiopia.
+South Africa, Egypt, Kenya, Morocco, Ethiopia, Nigeria.
 
-1 subregion: `china/henan` (1 mirror, version 20261109, the current
-snapshot on the storage node.)
+1 subregion: `china/henan`.
+
+Fresh 20261222 mirrors were hosted and anchored for `china/henan`,
+Ethiopia, Pakistan, Bulgaria, and Nigeria (Nigeria's first registration)
+in block 28044; the remaining entries point at the earlier hosted
+mirrors.
 
 Read any entry directly from the chain:
 
@@ -148,12 +152,26 @@ Fetch a hosted blob by its on-chain CID and verify the MD5:
 
 ```sh
 curl -o henan.osm.pbf \
-  http://185.227.110.22/api/storage/v1/data/zDvZRwzkyRRYCsLTGLBuEdjYcWXEBNP1wUh559sDYr2PN98ajwT3/network/stream
+  http://185.22.110.22/api/storage/v1/data/zDvZRwzkwXzgs1k65JVtmB9oUhm3TwPEszHRrciQw7w3o5NJKtfP/network/stream
 md5sum henan.osm.pbf   # should match the on-chain checksum
 ```
 
 The earlier v0.3 deployment did not carry over to the v0.4 testnet; the
 entries above were re-registered against the existing hosted mirrors.
+
+Deploying the guest program with the LEZ wallet CLI needs patient polling
+in the wallet config: the default `seq_tx_poll_max_blocks` (5) is tighter
+than the public testnet's block interval, so segment finalization stalls
+and leaves orphaned segment accounts behind. Set these in the deployment
+wallet's `wallet_config.json` before deploying (the same values the CLI
+and examples pass as overrides):
+
+```json
+"seq_poll_timeout": "3s",
+"seq_tx_poll_max_blocks": 200,
+"seq_poll_max_retries": 2000,
+"seq_poll_max_block_amount": 100
+```
 
 ## Setup
 

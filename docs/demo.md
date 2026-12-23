@@ -229,7 +229,7 @@ In the app, set:
 ```
 Storage URL:  your local Codex node (e.g. http://127.0.0.1:8080)
 Sequencer:    https://testnet.lez.logos.co
-Program:      D3f2BijChudS9Y1BKa4XVfVbZjmkzgGzdZjQGkDz1BVt
+Program:      GUeHm9sxNucLvddwe8nbbbuzG6ZTyGkyhVFhykGmFaz3
 ```
 
 ### Use it

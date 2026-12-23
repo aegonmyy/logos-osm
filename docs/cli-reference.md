@@ -78,7 +78,7 @@ Print the CLI version and exit.
 
 ```sh
 osm --storage-url http://127.0.0.1:8080 \
-    --program-account D3f2BijChudS9Y1BKa4XVfVbZjmkzgGzdZjQGkDz1BVt \
+    --program-account GUeHm9sxNucLvddwe8nbbbuzG6ZTyGkyhVFhykGmFaz3 \
     --sequencer https://testnet.lez.logos.co \
     --cache /home/codespace/osm-anchor/cache \
     <subcommand> [options]
@@ -88,7 +88,7 @@ Or via environment variables:
 
 ```sh
 export OSM_STORAGE_URL=http://127.0.0.1:8080
-export OSM_PROGRAM_ACCOUNT=D3f2BijChudS9Y1BKa4XVfVbZjmkzgGzdZjQGkDz1BVt
+export OSM_PROGRAM_ACCOUNT=GUeHm9sxNucLvddwe8nbbbuzG6ZTyGkyhVFhykGmFaz3
 export OSM_SEQUENCER=https://testnet.lez.logos.co
 
 osm regions
