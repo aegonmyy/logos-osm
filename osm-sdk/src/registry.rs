@@ -85,6 +85,7 @@ pub struct OsmTxBuilt {
     /// signer. A brand-new region PDA is admitted to the transaction only
     /// when its mention carries the seed; without it simulation reverts
     /// with "declared public but not admitted".
+    pub seeds: Vec<Option<[u8; 32]>>,
     /// Index of the root actor (the registry PDA) in `accounts`.
     pub root: usize,
     /// The account that must sign (owner for Init, registrar otherwise).
