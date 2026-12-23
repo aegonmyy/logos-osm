@@ -8106,7 +8106,8 @@
         "nixpkgs": [
           "logos-module-builder",
           "nixpkgs"
-        ]
+        ],
+        "wallez-kit": "wallez-kit"
       }
     },
     "rust-overlay": {
@@ -8152,6 +8153,23 @@
       "original": {
         "owner": "oxalica",
         "repo": "rust-overlay",
+        "type": "github"
+      }
+    },
+    "wallez-kit": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797599812,
+        "narHash": "sha256-zuMjbkgcsFtWnir8SR3/btzQjT/nBBAqGltMvD2icUA=",
+        "owner": "evice-labs",
+        "repo": "e-wallet-kit",
+        "rev": "12073b5ca6658218a6094aadc5011dd141b89196",
+        "type": "github"
+      },
+      "original": {
+        "owner": "evice-labs",
+        "repo": "e-wallet-kit",
+        "rev": "12073b5ca6658218a6094aadc5011dd141b89196",
         "type": "github"
       }
     }
