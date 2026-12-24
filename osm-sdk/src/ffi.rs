@@ -2890,8 +2890,12 @@ mod tests {
     #[test]
     fn ffi_op_dispatch_and_persistence() {
         let (state, cache) = fresh_state();
+        // A named session of this test's own: the default session is
+        // process-global, and parallel tests opening theirs made the
+        // before-open status check race (deterministic on macOS).
+        let session = format!("dispatch-test-{state}");
         // Before open: status reports not open.
-        let r = invoke_no_args("status");
+        let r = invoke("status", &json!({ "session": session }));
         assert!(!r.get("ok").and_then(|v| v.as_bool()).unwrap_or(false));
         // Open (in-memory storage; offline).
         let r = invoke(
@@ -2902,6 +2906,7 @@ mod tests {
                 "memory": true,
                 // The address a deployment would have returned.
                 "program_account_hex": PROGRAM_ACCOUNT_HEX,
+                "session": session,
             }),
         );
         assert!(
@@ -2909,7 +2914,7 @@ mod tests {
             "{r}"
         );
         // status reflects the config.
-        let r = invoke_no_args("status");
+        let r = invoke("status", &json!({ "session": session }));
         assert_eq!(r["result"]["memory_storage"].as_bool(), Some(true));
         assert_eq!(r["result"]["catalog"].as_u64(), Some(0));
         // regions: full set + parent filter.
@@ -2918,17 +2923,20 @@ mod tests {
         let r = invoke("regions", &json!({ "parent": "us" }));
         assert_eq!(r["result"]["count"].as_u64(), Some(8));
         // catalog empty.
-        let r = invoke_no_args("catalog");
+        let r = invoke("catalog", &json!({ "session": session }));
         assert!(r["result"].as_array().unwrap().is_empty());
         // register without catalog -> error naming the region.
         let r = invoke(
             "register",
-            &json!({ "region": "germany", "registrar_hex": "09".repeat(32) }),
+            &json!({ "region": "germany", "registrar_hex": "09".repeat(32), "session": session }),
         );
         assert!(!r.get("ok").and_then(|v| v.as_bool()).unwrap_or(false));
         assert!(r["error"].as_str().unwrap().contains("germany"));
         // init builds a tx against the pinned program id.
-        let r = invoke("init", &json!({ "owner_hex": "07".repeat(32) }));
+        let r = invoke(
+            "init",
+            &json!({ "owner_hex": "07".repeat(32), "session": session }),
+        );
         assert!(
             r.get("ok").and_then(|v| v.as_bool()).unwrap_or(false),
             "{r}"
@@ -2949,7 +2957,7 @@ mod tests {
         // bad program id rejected at open.
         let r = invoke(
             "open",
-            &json!({ "state_path": state, "program_account_hex": "zz" }),
+            &json!({ "state_path": state, "program_account_hex": "zz", "session": session }),
         );
         assert!(!r.get("ok").and_then(|v| v.as_bool()).unwrap_or(false));
         // unknown op.
