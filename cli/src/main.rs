@@ -155,8 +155,9 @@ enum Cmd {
         #[arg(long)]
         owner: String,
     },
-    /// Fetch a registered snapshot from Logos Storage (Geofabrik fallback),
-    /// verify the checksum, and import locally.
+    /// Fetch a registered snapshot from Logos Storage, verify the
+    /// checksum, and import locally. Falls back to Geofabrik on storage
+    /// failure unless --storage-only is given; the output names the source.
     Fetch {
         region: String,
         /// Storage CID from the registry.
@@ -165,6 +166,10 @@ enum Cmd {
         /// Published MD5 (hex) from the registry.
         #[arg(long)]
         checksum: String,
+        /// Fail instead of falling back to Geofabrik when storage cannot
+        /// serve the CID.
+        #[arg(long)]
+        storage_only: bool,
     },
     /// Import a local PBF: validate + catalog it. With --registrar, run the
     /// full local-import workflow: verify against Geofabrik's published MD5,
@@ -665,6 +670,7 @@ async fn main() -> Result<()> {
             region,
             cid,
             checksum,
+            storage_only,
         } => {
             let checksum: [u8; 16] =
                 hex::decode(checksum.trim())?
@@ -673,11 +679,16 @@ async fn main() -> Result<()> {
                         anyhow::anyhow!("checksum must be 16 bytes hex, got {}", v.len())
                     })?;
             with_client!(|client: OsmClient<_>| async move {
-                let outcome = client.fetch_snapshot(&region, &cid, &checksum).await?;
-                let summary = client.import_local(&region, &outcome.path).await?;
+                let outcome = client
+                    .fetch_snapshot(&region, &cid, &checksum, storage_only)
+                    .await?;
+                let summary = client.import_local(&region, &outcome.download.path).await?;
                 println!(
-                    "fetched {} ({} bytes, {} blobs, md5 verified)",
-                    summary.region, summary.bytes, summary.blobs
+                    "fetched {} from {} ({} bytes, {} blobs, md5 verified)",
+                    summary.region,
+                    outcome.source.as_str(),
+                    summary.bytes,
+                    summary.blobs
                 );
                 Ok(())
             })?;

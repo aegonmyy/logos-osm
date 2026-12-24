@@ -14,6 +14,7 @@
 
 #[cfg(feature = "bonsai")]
 pub(crate) mod bonsai;
+#[cfg(unix)]
 pub(crate) mod default;
 pub(crate) mod external;
 #[cfg(feature = "prove")]
@@ -28,9 +29,9 @@ use anyhow::{anyhow, Result};
 #[cfg(feature = "bonsai")]
 use self::bonsai::BonsaiProver;
 
-use self::{external::ExternalProver, opts::ProverOpts};
 #[cfg(unix)]
 use self::default::DefaultProver;
+use self::{external::ExternalProver, opts::ProverOpts};
 
 use crate::{
     get_version, host::prove_info::ProveInfo, ExecutorEnv, Receipt, SessionInfo, VerifierContext,

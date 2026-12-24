@@ -178,7 +178,7 @@ Item {
             // The registry this app talks to on the live LEZ testnet: the
             // OSM guest program deployed 2026-10-30. Always passed (app
             // identity, not a user-editable field).
-            program_account_hex: "b2fa65027d9b2540d4ac2aa4e0a38040ac03604c2201930592c547f3d65ecb43"
+            program_account_hex: "e5f426063b8c8092fecb95f6459cbe728df5879574245bcca252cb1ce5842ca0"
         }
         if (withConfig) {
             const s = storageUrl.text.trim()

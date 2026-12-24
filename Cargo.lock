@@ -8133,8 +8133,6 @@ dependencies = [
 [[package]]
 name = "risc0-zkvm"
 version = "3.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4be6cce26f6f4b2513dcfb3a682a56d2104fc184e161ba56680dce11476facb9"
 dependencies = [
  "addr2line",
  "anyhow",

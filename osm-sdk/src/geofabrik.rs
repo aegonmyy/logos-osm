@@ -275,14 +275,19 @@ impl GeofabrikClient {
     /// Fetch and parse the region's published `.md5`: the checksum (always)
     /// and the snapshot version (`YYYYMMDD`).
     ///
-    /// Version resolution: the dated filename in the `.md5` body **or**, when
-    /// the body names the undated `-latest` file, the dated source snapshot
-    /// in the `X-Derived-From` response header (Geofabrik sets it on every
-    /// `.md5` response). Returns an error if neither carries a date — the
-    /// registry keys freshness on this field.
+    /// Version resolution, in order: the dated filename in the `.md5` body;
+    /// the dated source snapshot in the `X-Derived-From` response header
+    /// (older Geofabrik responses); the dated filename in the final
+    /// (post-redirect) URL; and finally a probe of the dated snapshot
+    /// `.md5` files around `Last-Modified`, accepting only the one whose
+    /// checksum equals the `-latest` checksum. Geofabrik stopped sending
+    /// `X-Derived-From` and its body names the undated `-latest` file, so
+    /// the dated-file probe is the signal that carries today. Returns an
+    /// error if no route yields a date: the registry keys freshness on
+    /// this field, and hosting must fail loudly rather than guess.
     pub async fn fetch_md5(&self, region: &Region) -> Result<ChecksumFile> {
         let url = self.mirror(&region.checksum_url());
-        let (body, derived) = retry_transient(|| async {
+        let (body, derived, last_modified, final_url) = retry_transient(|| async {
             let resp = self
                 .http
                 .get(&url)
@@ -303,27 +308,82 @@ impl GeofabrikClient {
                 .get("x-derived-from")
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_owned);
+            let last_modified = resp
+                .headers()
+                .get("last-modified")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let final_url = resp.url().to_string();
             let body = resp
                 .text()
                 .await
                 .map_err(|e| RetryErr::Transient(anyhow::anyhow!("GET {url} body: {e}")))?;
-            Ok((body, derived))
+            Ok((body, derived, last_modified, final_url))
         })
         .await
         .with_context(|| format!("fetching checksum for {} from {url}", region.path))?;
 
         let mut file = parse_md5(&body).with_context(|| format!("parsing {url}"))?;
         if file.version.is_none() {
-            if let Some(h) = derived {
-                file.version = crate::verify::version_from_derived_from(&h);
+            if let Some(h) = &derived {
+                file.version = crate::verify::version_from_derived_from(h);
             }
+        }
+        if file.version.is_none() {
+            file.version = crate::verify::version_from_derived_from(&final_url);
+        }
+        if file.version.is_none() {
+            file.version = self
+                .probe_dated_version(&url, &file.checksum, last_modified.as_deref())
+                .await;
         }
         anyhow::ensure!(
             file.version.is_some(),
-            "no version for {}: body names no date and X-Derived-From is absent/undated",
+            "no version for {}: body names no date, X-Derived-From is absent/undated, \
+             and no dated snapshot .md5 near Last-Modified matches the published checksum",
             region.path
         );
         Ok(file)
+    }
+
+    /// Probe dated snapshot `.md5` files (`<region>-<yymmdd>.osm.pbf.md5`)
+    /// descending from the `-latest` file's `Last-Modified` date (or today
+    /// when the header is absent), returning the version of the first whose
+    /// published checksum equals `checksum`. The checksum equality is what
+    /// makes this safe: a dated file from a different snapshot never
+    /// matches. Fourteen days covers Geofabrik's daily cadence plus
+    /// weekends and mirror lag; beyond that the caller errors loudly.
+    async fn probe_dated_version(
+        &self,
+        latest_url: &str,
+        checksum: &[u8; 16],
+        last_modified: Option<&str>,
+    ) -> Option<u32> {
+        let start_days = last_modified
+            .and_then(parse_http_date_days)
+            .unwrap_or_else(today_days);
+        for back in 0..=14_i64 {
+            let (y, m, d) = civil_from_days(start_days - back);
+            let dated = dated_md5_url(latest_url, y, m, d)?;
+            let Ok(resp) = self.http.get(&dated).send().await else {
+                continue;
+            };
+            if !resp.status().is_success() {
+                continue;
+            }
+            let Ok(body) = resp.text().await else {
+                continue;
+            };
+            if let Ok(candidate) = parse_md5(&body) {
+                if &candidate.checksum == checksum {
+                    if let Some(v) = candidate.version {
+                        return Some(v);
+                    }
+                    return Some((y as u32) * 10000 + m * 100 + d);
+                }
+            }
+        }
+        None
     }
 
     /// Live byte sizes of the given regions' extracts, via HEAD
@@ -493,6 +553,74 @@ pub struct DownloadOutcome {
     pub md5: [u8; 16],
 }
 
+/// Rewrite a `-latest.osm.pbf.md5` URL to the dated snapshot URL for
+/// `(y, m, d)`. `None` when the URL is not a `-latest` checksum URL.
+fn dated_md5_url(latest_url: &str, y: i64, m: u32, d: u32) -> Option<String> {
+    let stem = latest_url.strip_suffix("-latest.osm.pbf.md5")?;
+    Some(format!(
+        "{stem}-{:02}{m:02}{d:02}.osm.pbf.md5",
+        y.rem_euclid(100)
+    ))
+}
+
+/// Days since the Unix epoch for a civil date (Howard Hinnant's algorithm).
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = ((m + 9) % 12) as i64;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// Civil date for days since the Unix epoch (inverse of `days_from_civil`).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// Parse an HTTP `Last-Modified` date (`Wed, 23 Dec 2026 22:30:33 GMT`)
+/// into days since the Unix epoch.
+fn parse_http_date_days(s: &str) -> Option<i64> {
+    let mut parts = s.split_whitespace();
+    let _weekday = parts.next()?;
+    let day: u32 = parts.next()?.parse().ok()?;
+    let month = match parts.next()? {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let year: i64 = parts.next()?.parse().ok()?;
+    Some(days_from_civil(year, month, day))
+}
+
+fn today_days() -> i64 {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    secs.div_euclid(86_400)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -659,5 +787,35 @@ mod tests {
             fixture.mirror("https://example.org/x.osm.pbf"),
             "https://example.org/x.osm.pbf"
         );
+    }
+
+    #[test]
+    fn dated_md5_url_rewrites_latest() {
+        assert_eq!(
+            dated_md5_url(
+                "https://download.geofabrik.de/africa/nigeria/nigeria-latest.osm.pbf.md5",
+                2026,
+                12,
+                22
+            )
+            .as_deref(),
+            Some("https://download.geofabrik.de/africa/nigeria/nigeria-261222.osm.pbf.md5")
+        );
+        assert_eq!(
+            dated_md5_url("https://example.org/x.osm.pbf", 2026, 1, 1),
+            None
+        );
+    }
+
+    #[test]
+    fn civil_date_round_trip_and_http_date() {
+        for (y, m, d) in [(2026, 12, 22), (2026, 1, 1), (2024, 2, 29), (2000, 3, 1)] {
+            assert_eq!(civil_from_days(days_from_civil(y, m, d)), (y, m, d));
+        }
+        assert_eq!(
+            parse_http_date_days("Wed, 23 Dec 2026 22:30:33 GMT"),
+            Some(days_from_civil(2026, 12, 23))
+        );
+        assert_eq!(parse_http_date_days("garbage"), None);
     }
 }
