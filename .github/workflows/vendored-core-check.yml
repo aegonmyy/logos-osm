@@ -1,0 +1,33 @@
+name: Vendored core check
+
+# The catalog .lgx packages stage pre-built Rust cores from
+# module/vendor/<system>/; they are not compiled during packaging.
+# Fail any change that touches the SDK or the vendored cores when a
+# shipped core is missing or predates the current source, so a stale
+# core cannot silently ship again (catalog 1.8.0 shipped a pre-v0.4
+# core and every registry read failed).
+
+on:
+  push:
+    paths:
+      - "osm-sdk/src/**"
+      - "module/vendor/**"
+      - "scripts/check-vendored-core.sh"
+      - ".github/workflows/vendored-core-check.yml"
+  pull_request:
+    paths:
+      - "osm-sdk/src/**"
+      - "module/vendor/**"
+      - "scripts/check-vendored-core.sh"
+      - ".github/workflows/vendored-core-check.yml"
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Vendored cores are present and current
+        run: ./scripts/check-vendored-core.sh

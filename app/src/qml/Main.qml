@@ -27,6 +27,42 @@ import "WallezKit"
 Item {
     id: root
 
+    // ---- Logos identity tokens (from logos.co live CSS) ------------------
+    readonly property color cCanvas:   "#152521"                            // brand dark green - the canvas
+    readonly property color cInk:      "#f5f5ef"                            // brand off-white
+    readonly property color cAccent:   "#ffd328"                            // brand yellow - the one accent
+    readonly property color cTan:      "#e2e0c9"                            // accent tan - secondary surfaces
+    readonly property color cTeal:     "#5f797c"                            // steel teal - muted accents
+    readonly property color cInfo:     "#c6ebf7"                            // light blue - info, links
+    readonly property color cInfoHi:   "#e4f6fd"                            // brighter info - link hover
+    readonly property color cBrown:    "#a18863"                            // brown - error / read-failed status
+    // Validation/reachability tones, kept quiet on the dark-green canvas:
+    // amber for "fixable wrong", soft green for confirmed, soft red for
+    // unreachable. Derived from the same saturation band as cTeal/cBrown.
+    readonly property color cWarn:     "#c9a23f"                            // amber - invalid input, registry unreachable
+    readonly property color cGood:     "#8fb573"                            // soft green - valid input, storage reachable
+    readonly property color cBad:      "#c0654e"                            // soft red - storage unreachable
+
+    // Derived translucent overlays of the same tones.
+    readonly property color cPanel:    Qt.rgba(0.886, 0.878, 0.788, 0.05)   // tan at 5%  — panels
+    readonly property color cPanelHi:  Qt.rgba(0.886, 0.878, 0.788, 0.09)   // tan at 9%  — hover fills
+    readonly property color cHair:     Qt.rgba(0.961, 0.961, 0.941, 0.14)   // hairline
+    readonly property color cHairSoft: Qt.rgba(0.961, 0.961, 0.941, 0.07)   // softer hairline
+    readonly property color cMuted:    Qt.rgba(0.961, 0.961, 0.941, 0.55)   // muted ink
+    readonly property color cFaint:    Qt.rgba(0.961, 0.961, 0.941, 0.34)   // faint ink
+    readonly property color cConsole:  "#0b1512"                            // darker green - output console
+
+    // ---- Typography -------------------------------------------------------
+    // Public Sans (UI text), Fira Mono (machine values: hex ids, CIDs, MD5s,
+    // URLs, JSON), and a serif for headings — the site's own rhythm. The
+    // faces load from the app's own qml dir; if they cannot be resolved the
+    // system equivalents take over.
+    FontLoader { id: sansLoader; source: "fonts/PublicSans.ttf" }
+    FontLoader { id: monoLoader; source: "fonts/FiraMono.ttf" }
+    readonly property string fSans:  sansLoader.status === FontLoader.Ready ? sansLoader.name : "DejaVu Sans"
+    readonly property string fMono:  monoLoader.status === FontLoader.Ready ? monoLoader.name : "DejaVu Sans Mono"
+    readonly property string fSerif: "Liberation Serif"   // Georgia / Times New Roman stand-in
+
     // ---- Backend ---------------------------------------------------------
     // The OsmApp replica (RemoteObjects). Its invokeOp(name, argsJson)
     // forwards to the core osm module, which dlopens liblogos_osm.so and
@@ -1407,45 +1443,10 @@ Item {
         }
     }
 
-    // ---- Logos identity tokens (from logos.co live CSS) ------------------
-    readonly property color cCanvas:   "#152521"                            // brand dark green - the canvas
-    readonly property color cInk:      "#f5f5ef"                            // brand off-white
-    readonly property color cAccent:   "#ffd328"                            // brand yellow - the one accent
-    readonly property color cTan:      "#e2e0c9"                            // accent tan - secondary surfaces
-    readonly property color cTeal:     "#5f797c"                            // steel teal - muted accents
-    readonly property color cInfo:     "#c6ebf7"                            // light blue - info, links
-    readonly property color cInfoHi:   "#e4f6fd"                            // brighter info - link hover
-    readonly property color cBrown:    "#a18863"                            // brown - error / read-failed status
-    // Validation/reachability tones, kept quiet on the dark-green canvas:
-    // amber for "fixable wrong", soft green for confirmed, soft red for
-    // unreachable. Derived from the same saturation band as cTeal/cBrown.
-    readonly property color cWarn:     "#c9a23f"                            // amber - invalid input, registry unreachable
-    readonly property color cGood:     "#8fb573"                            // soft green - valid input, storage reachable
-    readonly property color cBad:      "#c0654e"                            // soft red - storage unreachable
-
-    // Derived translucent overlays of the same tones.
-    readonly property color cPanel:    Qt.rgba(0.886, 0.878, 0.788, 0.05)   // tan at 5%  — panels
-    readonly property color cPanelHi:  Qt.rgba(0.886, 0.878, 0.788, 0.09)   // tan at 9%  — hover fills
-    readonly property color cHair:     Qt.rgba(0.961, 0.961, 0.941, 0.14)   // hairline
-    readonly property color cHairSoft: Qt.rgba(0.961, 0.961, 0.941, 0.07)   // softer hairline
-    readonly property color cMuted:    Qt.rgba(0.961, 0.961, 0.941, 0.55)   // muted ink
-    readonly property color cFaint:    Qt.rgba(0.961, 0.961, 0.941, 0.34)   // faint ink
-    readonly property color cConsole:  "#0b1512"                            // darker green - output console
-
-    // ---- Typography -------------------------------------------------------
-    // Public Sans (UI text), Fira Mono (machine values: hex ids, CIDs, MD5s,
-    // URLs, JSON), and a serif for headings — the site's own rhythm. The
-    // faces load from the app's own qml dir; if they cannot be resolved the
-    // system equivalents take over.
-    FontLoader { id: sansLoader; source: "fonts/PublicSans.ttf" }
-    FontLoader { id: monoLoader; source: "fonts/FiraMono.ttf" }
-    readonly property string fSans:  sansLoader.status === FontLoader.Ready ? sansLoader.name : "DejaVu Sans"
-    readonly property string fMono:  monoLoader.status === FontLoader.Ready ? monoLoader.name : "DejaVu Sans Mono"
-    readonly property string fSerif: "Liberation Serif"   // Georgia / Times New Roman stand-in
-
     // =====================================================================
     //  Inline components
     // =====================================================================
+
 
     component TabBtn: Item {
         id: btn
@@ -2532,12 +2533,22 @@ Item {
                     Text {
                         text: {
                             if (root.discoverState === "pending") return "checking…"
-                            if (root.discoverState === "error") return "unavailable"
+                            if (root.discoverState === "error") {
+                                // Registry reads can succeed while the
+                                // Geofabrik cross-check fails; do not call
+                                // the regions unavailable when lookup_bulk
+                                // already returned their statuses.
+                                const known = Object.keys(root.regionStatuses).length
+                                if (known > 0) return known + "/" + root.regionsTotal
+                                return "unavailable"
+                            }
                             return root.regionsAvailable + "/" + root.regionsTotal
                         }
                         font.family: root.fMono
                         font.pixelSize: 11
-                        color: root.discoverState === "error" ? root.cBrown : root.cTan
+                        color: root.discoverState === "error"
+                               && Object.keys(root.regionStatuses).length === 0
+                               ? root.cBrown : root.cTan
                     }
                 }
                 MouseArea {

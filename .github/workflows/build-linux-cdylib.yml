@@ -1,0 +1,61 @@
+name: Build linux cdylib
+
+# Builds liblogos_osm.so for x86_64-linux and aarch64-linux and uploads
+# them as artifacts. Download, copy to module/vendor/x86_64-linux/ and
+# module/vendor/aarch64-linux/, commit, and dispatch the catalog
+# release so the .lgx bundles them.
+#
+# Runners are pinned to Ubuntu 22.04 (glibc 2.35) so the core loads in
+# the nix-built Logos runtime (glibc 2.38) and on older hosts; a core
+# built on a newer glibc can refuse to load there.
+#
+# The push trigger exists so the workflow can run from a branch that
+# introduces it (workflow_dispatch requires the file on the default
+# branch); it only fires when this file itself changes.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/build-linux-cdylib.yml"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            artifact: linux-x86_64-cdylib
+          - runner: ubuntu-22.04-arm
+            artifact: linux-arm64-cdylib
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install system deps
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev protobuf-compiler libpcsclite-dev
+
+      - name: Build cdylib
+        env:
+          RISC0_DEV_MODE: "1"
+        run: |
+          cargo build --release -p logos-osm
+          strip target/release/liblogos_osm.so
+          grep -a -q actor_states target/release/liblogos_osm.so
+
+      - name: Verify output
+        run: |
+          find target/release -name "liblogos_osm.*" -type f
+          file target/release/liblogos_osm.so
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: target/release/liblogos_osm.so
+
+# Rebuilt after merging main (hosting/anchoring and WallezKit changes)
+# so the vendored cores match the merged SDK source.
