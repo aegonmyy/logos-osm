@@ -107,6 +107,13 @@ pub struct CodexStorage {
 /// or the Docker node in the README).
 pub const LOCAL_STORAGE_URL: &str = "http://127.0.0.1:8080";
 
+/// The verified public read-only storage endpoint reads fall back to
+/// when no local node answers. It is a read-only proxy (only CID
+/// streams are served); the host is temporary (expires 2026-12-29), so
+/// the endpoint stays configurable in advanced settings and clearing
+/// it there sticks.
+pub const DEFAULT_PUBLIC_STORAGE_URL: &str = "http://103.45.247.114:8082";
+
 impl CodexStorage {
     /// `base` is the Codex REST endpoint, e.g. `http://127.0.0.1:8080`.
     pub fn new(base: impl Into<String>) -> Self {

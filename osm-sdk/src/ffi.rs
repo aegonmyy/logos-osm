@@ -97,6 +97,11 @@ pub extern "C" fn logos_osm_version() -> *mut c_char {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
+fn default_public_storage_url() -> String {
+    std::env::var("OSM_PUBLIC_STORAGE_URL")
+        .unwrap_or_else(|_| crate::storage::DEFAULT_PUBLIC_STORAGE_URL.to_string())
+}
+
 struct AppState {
     storage_url: String,
     geofabrik_url: String,
@@ -118,9 +123,10 @@ struct AppState {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     registrar_hex: String,
     /// Public read-only Logos Storage endpoint reads fall back to when no
-    /// local node answers. Empty until a verified public endpoint is
-    /// configured (advanced settings, or `OSM_PUBLIC_STORAGE_URL`).
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// local node answers. Defaults to the verified public endpoint;
+    /// advanced settings (or `OSM_PUBLIC_STORAGE_URL`) can repoint or
+    /// clear it, and an explicit clear is persisted as empty.
+    #[serde(default = "default_public_storage_url")]
     public_storage_url: String,
     /// Faucet service base URL for registrar top-ups. Empty when no
     /// faucet is configured (advanced settings, or `OSM_FAUCET_URL`).
@@ -801,8 +807,7 @@ fn op_open(args: &Value) -> *mut c_char {
             .unwrap_or_else(|| "https://testnet.lez.logos.co".to_string()),
         registrar_hex: String::new(),
         public_storage_url: str_arg(args, "public_storage_url")
-            .or_else(|| std::env::var("OSM_PUBLIC_STORAGE_URL").ok())
-            .unwrap_or_default(),
+            .unwrap_or_else(default_public_storage_url),
         faucet_url: str_arg(args, "faucet_url")
             .or_else(|| std::env::var("OSM_FAUCET_URL").ok())
             .unwrap_or_default(),
@@ -816,10 +821,6 @@ fn op_open(args: &Value) -> *mut c_char {
     }
     if let Some(v) = str_arg(args, "public_storage_url") {
         st.public_storage_url = v;
-    } else if st.public_storage_url.is_empty() {
-        if let Ok(v) = std::env::var("OSM_PUBLIC_STORAGE_URL") {
-            st.public_storage_url = v;
-        }
     }
     if let Some(v) = str_arg(args, "faucet_url") {
         st.faucet_url = v;
@@ -2345,6 +2346,32 @@ mod tests {
         let r = invoke("faucet_claim", &json!({ "session": "wallez-test" }));
         assert!(!r["ok"].as_bool().unwrap(), "{r}");
         assert!(r["error"].as_str().unwrap().contains("registrar"), "{r}");
+
+        // A fresh install defaults reads to the verified public
+        // endpoint; clearing it in advanced settings sticks.
+        let (state2, cache2) = fresh_state();
+        let r = invoke(
+            "open",
+            &json!({
+                "state_path": state2, "cache_dir": cache2, "memory": true,
+                "program_account_hex": PROGRAM_ACCOUNT_HEX,
+                "session": "wallez-defaults",
+            }),
+        );
+        assert_eq!(
+            r["result"]["public_storage_url"],
+            crate::storage::DEFAULT_PUBLIC_STORAGE_URL
+        );
+        let r = invoke(
+            "open",
+            &json!({
+                "state_path": state2, "cache_dir": cache2, "memory": true,
+                "program_account_hex": PROGRAM_ACCOUNT_HEX,
+                "public_storage_url": "",
+                "session": "wallez-defaults",
+            }),
+        );
+        assert_eq!(r["result"]["public_storage_url"], "");
 
         // Storage status in memory mode is a plain sentence.
         let r = invoke("storage_status", &json!({ "session": "wallez-test" }));

@@ -23,7 +23,7 @@
       "dependencies": [
         {
           "name": "osm",
-          "version": ">=1.8.1"
+          "version": ">=1.9.0"
         }
       ],
       "description": "Basecamp mini-app: host/registrar flow (discover, host, registration transactions) and consumer flow (fetch, verify, import, update check)."
