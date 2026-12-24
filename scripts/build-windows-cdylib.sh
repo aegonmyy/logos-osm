@@ -70,11 +70,11 @@ mkdir -p "$TMPDIR"
 # lib<name>.a; the tarball ships <circuit>.lib. The rename runs outside the
 # download branch on purpose: a re-extracted tarball restores the .lib
 # names and must be re-renamed.
-LBC_DIR="$WORK/lbc-root/logos-blockchain-circuits-v0.5.3-windows-x86_64"
+LBC_DIR="$WORK/lbc-root/logos-blockchain-circuits-v0.5.7-windows-x86_64"
 if [ ! -f "$LBC_DIR/lib/libgmp.a" ]; then
   mkdir -p "$WORK/lbc-root"
   curl -sL -o "$WORK/lbc.tar.gz" \
-    "https://github.com/logos-blockchain/logos-blockchain-circuits/releases/download/v0.5.3/logos-blockchain-circuits-v0.5.3-windows-x86_64.tar.gz"
+    "https://github.com/logos-blockchain/logos-blockchain-circuits/releases/download/v0.5.7/logos-blockchain-circuits-v0.5.7-windows-x86_64.tar.gz"
   tar xzf "$WORK/lbc.tar.gz" -C "$WORK/lbc-root"
 fi
 for c in pol poq poc signature; do
