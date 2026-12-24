@@ -122,6 +122,11 @@ jobs:
         # rust 1.97.0 installed (it is the logos-agent build box); skip the
         # download there.
         if: runner.environment == 'github-hosted'
+        env:
+          # rzup resolves release assets through the GitHub API;
+          # unauthenticated calls from hosted runners hit the shared
+          # rate limit and the install exhausts its retries.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           curl -L https://risczero.com/install | bash
           export PATH="$HOME/.risc0/bin:$PATH"
