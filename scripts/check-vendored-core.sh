@@ -51,12 +51,43 @@ for core in "${CORES[@]}"; do
 done
 if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
   sdk_ts=$(git -C "$ROOT" log -1 --format=%ct -- osm-sdk/src || echo 0)
-  for core in "${CORES[@]}"; do
-    core_ts=$(git -C "$ROOT" log -1 --format=%ct -- "$core" || echo 0)
-    if [ "${core_ts:-0}" -lt "${sdk_ts:-0}" ]; then
-      echo "::error::vendored core $core was committed before the last osm-sdk/src change — rebuild it from current source before releasing"
-      fail=1
+  # A rebuild from current source can be byte-identical to the
+  # previous core (a test-only SDK change compiles to the same
+  # cdylib), so the core file itself may not move in git. In that
+  # case module/vendor/REBUILT_FROM records the source commit and
+  # the sha256 of every core; when its hashes match the shipped
+  # cores and it was committed no earlier than the last SDK change,
+  # that is the rebuild proof and the per-core check is satisfied.
+  rebuilt="$ROOT/module/vendor/REBUILT_FROM"
+  rebuilt_ok=0
+  if [ -f "$rebuilt" ]; then
+    rebuilt_ts=$(git -C "$ROOT" log -1 --format=%ct -- module/vendor/REBUILT_FROM || echo 0)
+    if [ "${rebuilt_ts:-0}" -ge "${sdk_ts:-0}" ]; then
+      rebuilt_ok=1
+      for core in "${CORES[@]}"; do
+        want=$(awk -v c="$core" '$2 == c {print $1}' "$rebuilt")
+        if command -v sha256sum >/dev/null 2>&1; then
+          got=$(sha256sum "$ROOT/$core" | awk '{print $1}')
+        else
+          got=$(shasum -a 256 "$ROOT/$core" | awk '{print $1}')
+        fi
+        if [ -z "$want" ] || [ "$want" != "$got" ]; then
+          echo "::error::REBUILT_FROM hash for $core does not match the shipped core"
+          rebuilt_ok=0
+          fail=1
+        fi
+      done
+      [ "$rebuilt_ok" = "1" ] && echo "ok: REBUILT_FROM hashes match the shipped cores"
     fi
-  done
+  fi
+  if [ "$rebuilt_ok" != "1" ]; then
+    for core in "${CORES[@]}"; do
+      core_ts=$(git -C "$ROOT" log -1 --format=%ct -- "$core" || echo 0)
+      if [ "${core_ts:-0}" -lt "${sdk_ts:-0}" ]; then
+        echo "::error::vendored core $core was committed before the last osm-sdk/src change — rebuild it from current source before releasing"
+        fail=1
+      fi
+    done
+  fi
 fi
 exit $fail

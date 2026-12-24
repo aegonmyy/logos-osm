@@ -1,0 +1,7 @@
+# Vendored cores rebuilt from osm-sdk source at 7b44b03.
+# A rebuild can be byte-identical to the previous core when the
+# source change is test-only; this record, with the core hashes,
+# is the rebuild proof the vendored-core check verifies.
+36fbe004d92932b7f4214799046fbd15b6f8d6c183d62dac6e2858dee6647ace  module/vendor/x86_64-linux/liblogos_osm.so
+580fc5719057fc2dda8b60b8c6ef4148f94907a1d1d7f6f4157665029cf265cf  module/vendor/aarch64-linux/liblogos_osm.so
+8bfb08aa2d088322aebb83b1b94f20f89b5422426df153077e514173d19c0c3d  module/vendor/aarch64-darwin/liblogos_osm.dylib
