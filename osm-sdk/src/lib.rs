@@ -42,6 +42,7 @@
 // must touch raw pointers — can allow it locally with justification.
 #![deny(unsafe_code)]
 
+pub mod faucet;
 pub mod ffi;
 pub mod geofabrik;
 pub mod osm;

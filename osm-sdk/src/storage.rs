@@ -103,6 +103,10 @@ pub struct CodexStorage {
     progress: Option<crate::progress::Progress>,
 }
 
+/// The standard local Logos Storage endpoint (the node Basecamp runs,
+/// or the Docker node in the README).
+pub const LOCAL_STORAGE_URL: &str = "http://127.0.0.1:8080";
+
 impl CodexStorage {
     /// `base` is the Codex REST endpoint, e.g. `http://127.0.0.1:8080`.
     pub fn new(base: impl Into<String>) -> Self {
@@ -119,6 +123,227 @@ impl CodexStorage {
     /// The REST endpoint this client talks to.
     pub fn base(&self) -> &str {
         &self.base
+    }
+
+    /// Is a storage node answering at this endpoint? A short-timeout
+    /// `GET /api/storage/v1/data`: a local node answers 200, the
+    /// read-only public proxy answers 403 (it serves only CID streams),
+    /// and both prove a storage endpoint is there. Anything else —
+    /// connection refused, timeout, another service — is unreachable.
+    pub async fn probe(&self) -> bool {
+        let url = format!("{}/api/storage/v1/data", self.base);
+        match self
+            .http
+            .get(&url)
+            .timeout(std::time::Duration::from_millis(1500))
+            .send()
+            .await
+        {
+            Ok(resp) => matches!(resp.status().as_u16(), 200 | 403),
+            Err(_) => false,
+        }
+    }
+}
+
+/// Where reads will come from after auto-detection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageSource {
+    /// The user's own node answered (writes go here too).
+    Local,
+    /// No local node; reads fall back to the public node. Writes still
+    /// need a local node — hosting stores bytes on your own node.
+    Public,
+    /// The user pinned a custom endpoint in advanced settings.
+    Configured,
+    /// Nothing answered.
+    None,
+}
+
+impl StorageSource {
+    /// Stable wire name for the FFI/QML status line.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Public => "public",
+            Self::Configured => "configured",
+            Self::None => "none",
+        }
+    }
+
+    /// One plain sentence for the status line.
+    #[must_use]
+    pub const fn plain(&self) -> &'static str {
+        match self {
+            Self::Local => "Storage: your local node is answering.",
+            Self::Public => {
+                "Storage: no local node found, reading from the public node. Hosting needs your own node."
+            }
+            Self::Configured => "Storage: using the endpoint from advanced settings.",
+            Self::None => {
+                "Storage: no node found. Start Logos Storage in Basecamp, or set an endpoint in advanced settings."
+            }
+        }
+    }
+}
+
+/// The result of probing the candidate endpoints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StorageDetection {
+    pub source: StorageSource,
+    /// The endpoint reads use first.
+    pub read_url: String,
+    /// The endpoint writes use, when a writable node answered.
+    pub write_url: Option<String>,
+    pub local_reachable: bool,
+    pub public_reachable: bool,
+}
+
+/// Pure detection decision, split from the probing so the journey is
+/// unit-testable: a pinned custom endpoint wins; otherwise a reachable
+/// local node serves reads and writes; otherwise reads fall back to a
+/// reachable public node and writes have nowhere to go.
+#[must_use]
+pub fn decide_storage(
+    configured: Option<&str>,
+    local_reachable: bool,
+    public_url: Option<&str>,
+    public_reachable: bool,
+) -> StorageDetection {
+    if let Some(url) = configured.filter(|u| !u.trim().is_empty()) {
+        let url = url.trim().trim_end_matches('/').to_string();
+        return StorageDetection {
+            source: StorageSource::Configured,
+            read_url: url.clone(),
+            write_url: Some(url),
+            local_reachable,
+            public_reachable,
+        };
+    }
+    if local_reachable {
+        return StorageDetection {
+            source: StorageSource::Local,
+            read_url: LOCAL_STORAGE_URL.to_string(),
+            write_url: Some(LOCAL_STORAGE_URL.to_string()),
+            local_reachable,
+            public_reachable,
+        };
+    }
+    if let Some(url) = public_url.filter(|u| !u.trim().is_empty() && public_reachable) {
+        return StorageDetection {
+            source: StorageSource::Public,
+            read_url: url.trim().trim_end_matches('/').to_string(),
+            write_url: None,
+            local_reachable,
+            public_reachable,
+        };
+    }
+    StorageDetection {
+        source: StorageSource::None,
+        read_url: LOCAL_STORAGE_URL.to_string(),
+        write_url: None,
+        local_reachable,
+        public_reachable,
+    }
+}
+
+/// Probe the local node and (when configured) the public node, then
+/// decide. `configured` is the user's advanced-settings override; the
+/// standard local URL counts as no override, so saved defaults from
+/// older versions still auto-detect.
+pub async fn detect_storage(
+    configured: Option<&str>,
+    public_url: Option<&str>,
+) -> StorageDetection {
+    let configured = configured.filter(|u| {
+        let u = u.trim().trim_end_matches('/');
+        !u.is_empty() && u != LOCAL_STORAGE_URL
+    });
+    if configured.is_some() {
+        return decide_storage(configured, false, public_url, false);
+    }
+    let local = CodexStorage::new(LOCAL_STORAGE_URL).probe().await;
+    let public = match public_url.filter(|u| !u.trim().is_empty()) {
+        Some(url) if !local => CodexStorage::new(url).probe().await,
+        _ => false,
+    };
+    decide_storage(None, local, public_url, public)
+}
+
+/// Reads try the primary node first and fall back to the public node;
+/// writes go to the primary only. This is what lets a fresh install
+/// restore registered snapshots before its own storage node is running,
+/// while hosting still stores bytes on the user's node.
+#[derive(Debug, Clone)]
+pub struct FallbackStorage {
+    primary: CodexStorage,
+    fallback: Option<CodexStorage>,
+}
+
+impl FallbackStorage {
+    pub fn new(primary: CodexStorage, fallback: Option<CodexStorage>) -> Self {
+        // A fallback identical to the primary would only repeat the
+        // same failure more slowly.
+        let fallback = fallback.filter(|f| f.base() != primary.base());
+        Self { primary, fallback }
+    }
+
+    /// The primary (write) endpoint.
+    pub fn primary_base(&self) -> &str {
+        self.primary.base()
+    }
+
+    /// The read-fallback endpoint, when one is configured.
+    pub fn fallback_base(&self) -> Option<&str> {
+        self.fallback.as_ref().map(CodexStorage::base)
+    }
+}
+
+impl Storage for FallbackStorage {
+    async fn put_bytes(&self, data: Bytes) -> Result<StoredObject> {
+        self.primary.put_bytes(data).await
+    }
+
+    async fn put_file(&self, path: &Path) -> Result<StoredObject> {
+        self.primary.put_file(path).await
+    }
+
+    async fn get_bytes(&self, cid: &str) -> Result<Bytes> {
+        match self.primary.get_bytes(cid).await {
+            Ok(bytes) => Ok(bytes),
+            Err(primary_err) => match &self.fallback {
+                Some(fallback) => fallback.get_bytes(cid).await.map_err(|fallback_err| {
+                    anyhow::anyhow!(
+                        "storage read failed on {} ({primary_err:#}) and on the public node {} ({fallback_err:#})",
+                        self.primary.base(),
+                        fallback.base()
+                    )
+                }),
+                None => Err(primary_err),
+            },
+        }
+    }
+
+    async fn get_to_file(&self, cid: &str, dest: &Path) -> Result<DownloadOutcome> {
+        match self.primary.get_to_file(cid, dest).await {
+            Ok(outcome) => Ok(outcome),
+            Err(primary_err) => match &self.fallback {
+                Some(fallback) => fallback.get_to_file(cid, dest).await.map_err(|fallback_err| {
+                    anyhow::anyhow!(
+                        "storage read failed on {} ({primary_err:#}) and on the public node {} ({fallback_err:#})",
+                        self.primary.base(),
+                        fallback.base()
+                    )
+                }),
+                None => Err(primary_err),
+            },
+        }
+    }
+
+    fn with_progress(mut self, p: crate::progress::Progress) -> Self {
+        self.primary = self.primary.with_progress(p.clone());
+        self.fallback = self.fallback.map(|f| f.with_progress(p));
+        self
     }
 }
 
@@ -427,5 +652,69 @@ mod tests {
     fn codex_urls_well_formed() {
         let c = CodexStorage::new("http://127.0.0.1:8080/");
         assert_eq!(c.base(), "http://127.0.0.1:8080");
+    }
+
+    #[test]
+    fn detection_prefers_local_then_public_then_none() {
+        // Local node answering: reads and writes stay local, even with a
+        // public node configured.
+        let d = decide_storage(None, true, Some("https://public.example"), true);
+        assert_eq!(d.source, StorageSource::Local);
+        assert_eq!(d.read_url, LOCAL_STORAGE_URL);
+        assert_eq!(d.write_url.as_deref(), Some(LOCAL_STORAGE_URL));
+        // No local node, public answering: reads fall back, writes have
+        // nowhere to go (hosting needs your own node).
+        let d = decide_storage(None, false, Some("https://public.example/"), true);
+        assert_eq!(d.source, StorageSource::Public);
+        assert_eq!(d.read_url, "https://public.example");
+        assert_eq!(d.write_url, None);
+        // Public configured but not answering: no silent dead endpoint.
+        let d = decide_storage(None, false, Some("https://public.example"), false);
+        assert_eq!(d.source, StorageSource::None);
+        // Nothing configured, nothing answering.
+        let d = decide_storage(None, false, None, false);
+        assert_eq!(d.source, StorageSource::None);
+        assert_eq!(d.write_url, None);
+        // A pinned advanced endpoint wins over detection.
+        let d = decide_storage(Some("http://10.0.0.2:8080/"), true, None, false);
+        assert_eq!(d.source, StorageSource::Configured);
+        assert_eq!(d.read_url, "http://10.0.0.2:8080");
+        assert_eq!(d.write_url.as_deref(), Some("http://10.0.0.2:8080"));
+        // Every source has one plain status sentence.
+        for source in [
+            StorageSource::Local,
+            StorageSource::Public,
+            StorageSource::Configured,
+            StorageSource::None,
+        ] {
+            assert!(source.plain().starts_with("Storage: "));
+        }
+    }
+
+    #[tokio::test]
+    async fn probe_unreachable_endpoint_is_false() {
+        // Nothing listens on 127.0.0.1:9; detection must say so quickly
+        // instead of hanging the open flow.
+        assert!(!CodexStorage::new("http://127.0.0.1:9").probe().await);
+        let d = detect_storage(None, Some("http://127.0.0.1:9")).await;
+        // The local node may or may not run on the test machine; either
+        // way the dead public endpoint is never chosen.
+        assert_ne!(d.source, StorageSource::Public);
+        assert!(!d.public_reachable);
+    }
+
+    #[test]
+    fn fallback_drops_duplicate_endpoint() {
+        let s = FallbackStorage::new(
+            CodexStorage::new(LOCAL_STORAGE_URL),
+            Some(CodexStorage::new("http://127.0.0.1:8080/")),
+        );
+        assert_eq!(s.fallback_base(), None);
+        let s = FallbackStorage::new(
+            CodexStorage::new(LOCAL_STORAGE_URL),
+            Some(CodexStorage::new("https://public.example")),
+        );
+        assert_eq!(s.primary_base(), LOCAL_STORAGE_URL);
+        assert_eq!(s.fallback_base(), Some("https://public.example"));
     }
 }

@@ -36,7 +36,10 @@ use crate::regions::{Level, Region, REGIONS};
 use crate::registry::{
     build_init, build_register_region, build_register_regions_batch, OsmTxBuilt,
 };
-use crate::storage::{CodexStorage, MemoryStorage, Storage};
+use crate::storage::{
+    detect_storage, CodexStorage, FallbackStorage, MemoryStorage, Storage, StorageDetection,
+    LOCAL_STORAGE_URL,
+};
 use crate::OsmClient;
 use std::time::Duration;
 use wallet::config::{SequencerConnectionData, WalletConfigOverrides};
@@ -114,6 +117,16 @@ struct AppState {
     /// convenience cache, never authoritative.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     registrar_hex: String,
+    /// Public read-only Logos Storage endpoint reads fall back to when no
+    /// local node answers. Empty until a verified public endpoint is
+    /// configured (advanced settings, or `OSM_PUBLIC_STORAGE_URL`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    public_storage_url: String,
+    /// Faucet service base URL for registrar top-ups. Empty when no
+    /// faucet is configured (advanced settings, or `OSM_FAUCET_URL`).
+    /// The faucet wallet itself never ships in the app.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    faucet_url: String,
     /// Last-known region PBF sizes (bytes). Cached so the app can render the
     /// picker instantly and refresh in the background.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -338,6 +351,7 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
 enum AnyStorage {
     Memory(MemoryStorage),
     Codex(CodexStorage),
+    Fallback(FallbackStorage),
 }
 
 impl Storage for AnyStorage {
@@ -345,6 +359,7 @@ impl Storage for AnyStorage {
         match self {
             AnyStorage::Memory(s) => s.put_bytes(data).await,
             AnyStorage::Codex(s) => s.put_bytes(data).await,
+            AnyStorage::Fallback(s) => s.put_bytes(data).await,
         }
     }
     async fn put_file(
@@ -354,12 +369,14 @@ impl Storage for AnyStorage {
         match self {
             AnyStorage::Memory(s) => s.put_file(path).await,
             AnyStorage::Codex(s) => s.put_file(path).await,
+            AnyStorage::Fallback(s) => s.put_file(path).await,
         }
     }
     async fn get_bytes(&self, cid: &str) -> anyhow::Result<bytes::Bytes> {
         match self {
             AnyStorage::Memory(s) => s.get_bytes(cid).await,
             AnyStorage::Codex(s) => s.get_bytes(cid).await,
+            AnyStorage::Fallback(s) => s.get_bytes(cid).await,
         }
     }
     async fn get_to_file(
@@ -370,6 +387,7 @@ impl Storage for AnyStorage {
         match self {
             AnyStorage::Memory(s) => s.get_to_file(cid, dest).await,
             AnyStorage::Codex(s) => s.get_to_file(cid, dest).await,
+            AnyStorage::Fallback(s) => s.get_to_file(cid, dest).await,
         }
     }
 
@@ -379,18 +397,98 @@ impl Storage for AnyStorage {
         match self {
             AnyStorage::Memory(s) => AnyStorage::Memory(s.with_progress(p)),
             AnyStorage::Codex(s) => AnyStorage::Codex(s.with_progress(p)),
+            AnyStorage::Fallback(s) => AnyStorage::Fallback(s.with_progress(p)),
         }
     }
 }
 
 /// Build a lifecycle client from the current state (cheap: config only).
+/// Reads fall back to the public node when one is configured; the
+/// detected variant below additionally skips a dead local node instead
+/// of retrying it first.
 fn client(st: &AppState) -> OsmClient<AnyStorage> {
     let storage = if st.memory {
         AnyStorage::Memory(MemoryStorage::new())
+    } else if st.public_storage_url.trim().is_empty() {
+        AnyStorage::Codex(CodexStorage::new(primary_storage_url(st)))
     } else {
-        AnyStorage::Codex(CodexStorage::new(&st.storage_url))
+        AnyStorage::Fallback(FallbackStorage::new(
+            CodexStorage::new(primary_storage_url(st)),
+            Some(CodexStorage::new(&st.public_storage_url)),
+        ))
     };
     OsmClient::new(storage, &st.cache_dir).with_geofabrik_base(&st.geofabrik_url)
+}
+
+/// The configured storage endpoint, or the standard local one when the
+/// field is empty (auto-detect mode).
+fn primary_storage_url(st: &AppState) -> String {
+    let url = st.storage_url.trim();
+    if url.is_empty() {
+        LOCAL_STORAGE_URL.to_string()
+    } else {
+        url.to_string()
+    }
+}
+
+/// Detect storage (local node, else public fallback, else the pinned
+/// advanced endpoint) and build a client that reads from the winner.
+/// Writes go to the writable node when one answered; when only the
+/// public read-only node answered, `detection.write_url` is `None` and
+/// hosting ops refuse plainly before downloading anything.
+async fn client_detected(st: &AppState) -> (OsmClient<AnyStorage>, StorageDetection) {
+    if st.memory {
+        let detection = StorageDetection {
+            source: crate::storage::StorageSource::Configured,
+            read_url: "memory".to_string(),
+            write_url: Some("memory".to_string()),
+            local_reachable: false,
+            public_reachable: false,
+        };
+        return (client(st), detection);
+    }
+    let public = if st.public_storage_url.trim().is_empty() {
+        None
+    } else {
+        Some(st.public_storage_url.as_str())
+    };
+    let detection = detect_storage(Some(&st.storage_url), public).await;
+    let primary = detection
+        .write_url
+        .clone()
+        .unwrap_or_else(|| detection.read_url.clone());
+    let fallback = public.map(CodexStorage::new);
+    let storage = AnyStorage::Fallback(FallbackStorage::new(CodexStorage::new(primary), fallback));
+    (
+        OsmClient::new(storage, &st.cache_dir).with_geofabrik_base(&st.geofabrik_url),
+        detection,
+    )
+}
+
+/// Hosting stores bytes on the user's own node; with only the public
+/// read-only node answering there is nowhere to write, so refuse before
+/// downloading gigabytes.
+fn require_storage_write(d: &StorageDetection) -> Result<(), String> {
+    if d.write_url.is_some() {
+        Ok(())
+    } else {
+        Err(format!(
+            "No local Logos Storage node is answering, so there is nowhere to store the snapshot. {}",
+            d.source.plain()
+        ))
+    }
+}
+
+/// The detection as JSON for the app's one storage status line.
+fn detection_json(d: &StorageDetection) -> Value {
+    json!({
+        "source": d.source.as_str(),
+        "read_url": d.read_url,
+        "write_url": d.write_url,
+        "local_reachable": d.local_reachable,
+        "public_reachable": d.public_reachable,
+        "message": d.source.plain(),
+    })
 }
 
 /// Resolve the cache/state dir under the Logos data tree when the caller
@@ -494,10 +592,21 @@ fn require_program_account(st: &AppState) -> anyhow::Result<lee_core::account::A
     parse_account(&st.program_account_hex)
 }
 
-/// The wallet-submittable form of a built tx: the program account (target),
-/// the declared accounts in guest order, the root index, the account that must sign, and the
-/// borsh-encoded instruction.
+/// The wallet-submittable form of a built tx: the program account
+/// (target), the declared accounts in guest order, the root index, the
+/// account that must sign, the borsh-encoded instruction, and the
+/// unsigned Wallez envelope (`wallez`) the app passes to WallezKit's
+/// `proposePubTx` when a wallet is connected. The embedded-wallet
+/// fallback signs the same built tx through `sign_tx`.
 fn tx_json(built: &OsmTxBuilt, signer: &lee_core::account::AccountId) -> Value {
+    tx_json_described(built, signer, "Register on the OpenStreetMap registry")
+}
+
+fn tx_json_described(
+    built: &OsmTxBuilt,
+    signer: &lee_core::account::AccountId,
+    description: &str,
+) -> Value {
     json!({
         "program_account_hex": hex::encode(built.program_account_id.value()),
         "accounts_hex": built
@@ -507,8 +616,10 @@ fn tx_json(built: &OsmTxBuilt, signer: &lee_core::account::AccountId) -> Value {
             .collect::<Vec<_>>(),
         "root": built.root,
         "signer_hex": hex::encode(signer.value()),
+        "signer": signer.to_string(),
         "instruction_hex": hex::encode(&built.instruction),
         "encoding": "borsh",
+        "wallez": built.wallez_envelope(description),
     })
 }
 
@@ -588,6 +699,8 @@ fn dispatch_op(name: &str, args: &Value) -> *mut c_char {
         "status" => with_state(args, |st| {
             Ok(json!({
                 "storage_url": st.storage_url,
+                "public_storage_url": st.public_storage_url,
+                "faucet_url": st.faucet_url,
                 "geofabrik_url": st.geofabrik_url,
                 "cache_dir": st.cache_dir,
                 "memory_storage": st.memory,
@@ -616,6 +729,9 @@ fn dispatch_op(name: &str, args: &Value) -> *mut c_char {
         "import" => op_import(args),
         "update" => op_update(args),
         "probe_storage" => op_probe_storage(args),
+        "storage_status" => op_storage_status(args),
+        "faucet_status" => op_faucet_status(args),
+        "faucet_claim" => op_faucet_claim(args),
         "sign_tx" => op_sign_tx(args),
         "wallet_create" => op_wallet_create(args),
         "wallet_import" => op_wallet_import(args),
@@ -674,8 +790,9 @@ fn op_open(args: &Value) -> *mut c_char {
         .ok()
         .and_then(|b| serde_json::from_slice::<AppState>(&b).ok());
     let mut st = loaded.unwrap_or_else(|| AppState {
-        storage_url: str_arg(args, "storage_url")
-            .unwrap_or_else(|| "http://127.0.0.1:8080".to_string()),
+        // Empty means auto-detect: local node if it answers, else the
+        // public read fallback. The URL field lives in advanced settings.
+        storage_url: str_arg(args, "storage_url").unwrap_or_default(),
         geofabrik_url: str_arg(args, "geofabrik_url")
             .unwrap_or_else(|| crate::geofabrik::DEFAULT_BASE.to_string()),
         cache_dir: cache_dir.clone(),
@@ -687,6 +804,12 @@ fn op_open(args: &Value) -> *mut c_char {
         sequencer_url: str_arg(args, "sequencer_url")
             .unwrap_or_else(|| "https://testnet.lez.logos.co".to_string()),
         registrar_hex: String::new(),
+        public_storage_url: str_arg(args, "public_storage_url")
+            .or_else(|| std::env::var("OSM_PUBLIC_STORAGE_URL").ok())
+            .unwrap_or_default(),
+        faucet_url: str_arg(args, "faucet_url")
+            .or_else(|| std::env::var("OSM_FAUCET_URL").ok())
+            .unwrap_or_default(),
         region_sizes: std::collections::BTreeMap::new(),
         region_statuses: std::collections::BTreeMap::new(),
         state_path: state_path.clone(),
@@ -694,6 +817,20 @@ fn op_open(args: &Value) -> *mut c_char {
     // Refresh any provided config (lets the app re-point at live endpoints).
     if let Some(v) = str_arg(args, "storage_url") {
         st.storage_url = v;
+    }
+    if let Some(v) = str_arg(args, "public_storage_url") {
+        st.public_storage_url = v;
+    } else if st.public_storage_url.is_empty() {
+        if let Ok(v) = std::env::var("OSM_PUBLIC_STORAGE_URL") {
+            st.public_storage_url = v;
+        }
+    }
+    if let Some(v) = str_arg(args, "faucet_url") {
+        st.faucet_url = v;
+    } else if st.faucet_url.is_empty() {
+        if let Ok(v) = std::env::var("OSM_FAUCET_URL") {
+            st.faucet_url = v;
+        }
     }
     if let Some(v) = str_arg(args, "geofabrik_url") {
         st.geofabrik_url = v;
@@ -729,6 +866,8 @@ fn op_open(args: &Value) -> *mut c_char {
     let _ = std::fs::create_dir_all(&st.cache_dir);
     let summary = json!({
         "storage_url": st.storage_url,
+        "public_storage_url": st.public_storage_url,
+        "faucet_url": st.faucet_url,
         "geofabrik_url": st.geofabrik_url,
         "cache_dir": st.cache_dir,
         "memory_storage": st.memory,
@@ -830,7 +969,9 @@ fn op_host(args: &Value) -> *mut c_char {
             format!("host {job_region}"),
             Some(progress),
             move || {
-                let c = client(&job_st).with_progress(p_for_closure);
+                let (c, detection) = rt().block_on(client_detected(&job_st));
+                require_storage_write(&detection)?;
+                let c = c.with_progress(p_for_closure);
                 let snap = rt()
                     .block_on(c.host_region(&job_region))
                     .map_err(|e| format!("host {job_region}: {e:#}"))?;
@@ -839,7 +980,11 @@ fn op_host(args: &Value) -> *mut c_char {
                 let tx = job_reg.as_ref().and_then(|reg| {
                     let account = require_program_account(&job_st).ok()?;
                     let built = build_register_region(&account, reg, &snap.registration(None));
-                    Some(tx_json(&built, reg))
+                    Some(tx_json_described(
+                        &built,
+                        reg,
+                        &format!("Register {} on the OpenStreetMap registry", snap.region),
+                    ))
                 });
                 Ok(json!({
                     "region": snap.region,
@@ -854,7 +999,10 @@ fn op_host(args: &Value) -> *mut c_char {
         );
         return ok(json!({ "job_id": id, "op": "host", "region": region }));
     }
-    let c = client(&st);
+    let (c, detection) = block_on(client_detected(&st));
+    if let Err(e) = require_storage_write(&detection) {
+        return err(e);
+    }
     let snap = match block_on(c.host_region(&region)) {
         Ok(s) => s,
         Err(e) => return err(format!("host {region}: {e:#}")),
@@ -868,7 +1016,11 @@ fn op_host(args: &Value) -> *mut c_char {
     };
     let tx = registrar.as_ref().map(|reg| {
         let built = build_register_region(&program_account, reg, &snap.registration(None));
-        tx_json(&built, reg)
+        tx_json_described(
+            &built,
+            reg,
+            &format!("Register {} on the OpenStreetMap registry", snap.region),
+        )
     });
     ok(json!({
         "region": snap.region,
@@ -971,7 +1123,10 @@ fn op_host_bulk(args: &Value) -> *mut c_char {
     let Some(st) = state_snapshot(args) else {
         return err("osm not open: call open first");
     };
-    let c = client(&st);
+    let (c, detection) = block_on(client_detected(&st));
+    if let Err(e) = require_storage_write(&detection) {
+        return err(e);
+    }
     let report = match block_on(c.host_regions_bulk(&wanted, &opt_out)) {
         Ok(r) => r,
         Err(e) => return err(format!("host_bulk: {e:#}")),
@@ -1025,7 +1180,11 @@ fn op_register(args: &Value) -> *mut c_char {
         };
         let program_account = require_program_account(st)?;
         let built = build_register_region(&program_account, &registrar, &snap.registration(None));
-        Ok(tx_json(&built, &registrar))
+        Ok(tx_json_described(
+            &built,
+            &registrar,
+            &format!("Register {region} on the OpenStreetMap registry"),
+        ))
     })
 }
 
@@ -1065,7 +1224,15 @@ fn op_register_bulk(args: &Value) -> *mut c_char {
         }
         let program_account = require_program_account(st)?;
         let built = build_register_regions_batch(&program_account, &registrar, &regs);
-        Ok(tx_json(&built, &registrar))
+        Ok(tx_json_described(
+            &built,
+            &registrar,
+            &format!(
+                "Register {} regions on the OpenStreetMap registry: {}",
+                wanted.len(),
+                wanted.join(", ")
+            ),
+        ))
     })
 }
 
@@ -1081,7 +1248,11 @@ fn op_init(args: &Value) -> *mut c_char {
     with_state(args, |st| {
         let program_account = require_program_account(st)?;
         let built = build_init(&program_account, &owner);
-        Ok(tx_json(&built, &owner))
+        Ok(tx_json_described(
+            &built,
+            &owner,
+            "Initialize the OpenStreetMap registry",
+        ))
     })
 }
 
@@ -1126,7 +1297,8 @@ fn op_fetch(args: &Value) -> *mut c_char {
         let progress = crate::progress::JobProgress::new();
         let p_for_closure = progress.clone();
         let id = spawn_job("fetch", format!("fetch {jr}"), Some(progress), move || {
-            let c = client(&job_st).with_progress(p_for_closure);
+            let (c, _detection) = rt().block_on(client_detected(&job_st));
+            let c = c.with_progress(p_for_closure);
             let outcome = rt()
                 .block_on(c.fetch_snapshot(&jr, &jc, &jm, storage_only))
                 .map_err(|e| format!("fetch {jr}: {e:#}"))?;
@@ -1144,7 +1316,7 @@ fn op_fetch(args: &Value) -> *mut c_char {
         });
         return ok(json!({ "job_id": id, "op": "fetch", "region": region }));
     }
-    let c = client(&st);
+    let (c, _detection) = block_on(client_detected(&st));
     let outcome = match block_on(c.fetch_snapshot(&region, &cid, &checksum, storage_only)) {
         Ok(o) => o,
         Err(e) => return err(format!("fetch {region}: {e:#}")),
@@ -1186,9 +1358,12 @@ fn op_import(args: &Value) -> *mut c_char {
     let Some(st) = state_snapshot(args) else {
         return err("osm not open: call open first");
     };
-    let c = client(&st);
+    let (c, detection) = block_on(client_detected(&st));
     let path = std::path::Path::new(&pbf);
     if store {
+        if let Err(e) = require_storage_write(&detection) {
+            return err(e);
+        }
         let snap = match block_on(c.host_local(&region, path)) {
             Ok(s) => s,
             Err(e) => return err(format!("import {region}: {e:#}")),
@@ -1202,7 +1377,11 @@ fn op_import(args: &Value) -> *mut c_char {
         };
         let tx = registrar.as_ref().map(|reg| {
             let built = build_register_region(&program_account, reg, &snap.registration(None));
-            tx_json(&built, reg)
+            tx_json_described(
+                &built,
+                reg,
+                &format!("Register {} on the OpenStreetMap registry", snap.region),
+            )
         });
         ok(json!({
             "region": snap.region,
@@ -1419,20 +1598,38 @@ fn op_probe_storage(args: &Value) -> *mut c_char {
     let Some(st) = state_snapshot(args) else {
         return err("osm not open: call open first");
     };
+    // Detection first: local node, else public read fallback, else the
+    // pinned advanced endpoint. The round-trip write probe only runs
+    // against a writable node; the public node is read-only, so probing
+    // it with a write would report a healthy fallback as broken.
+    let (c, detection) = block_on(client_detected(&st));
+    let _ = c;
+    let start = std::time::Instant::now();
+    if detection.write_url.is_none() {
+        return ok(json!({
+            "ok": detection.source == crate::storage::StorageSource::Public,
+            "latency_ms": start.elapsed().as_millis(),
+            "storage": detection_json(&detection),
+            "message": detection.source.plain(),
+        }));
+    }
     let storage = if st.memory {
         AnyStorage::Memory(MemoryStorage::new())
     } else {
-        AnyStorage::Codex(CodexStorage::new(&st.storage_url))
+        AnyStorage::Codex(CodexStorage::new(
+            detection.write_url.clone().unwrap_or_default(),
+        ))
     };
     let probe = bytes::Bytes::from_static(b"osm-probe-reachability");
-    let start = std::time::Instant::now();
     let stored = match block_on(storage.put_bytes(probe.clone())) {
         Ok(o) => o,
         Err(e) => {
             return ok(json!({
                 "ok": false,
                 "latency_ms": start.elapsed().as_millis(),
-                "error": format!("{e:#}")
+                "storage": detection_json(&detection),
+                "error": format!("{e:#}"),
+                "message": "Storage node answered detection but refused a test write. Check the node is fully started.",
             }))
         }
     };
@@ -1442,7 +1639,9 @@ fn op_probe_storage(args: &Value) -> *mut c_char {
             return ok(json!({
                 "ok": false,
                 "latency_ms": start.elapsed().as_millis(),
-                "error": format!("stored but fetch failed: {e:#}")
+                "storage": detection_json(&detection),
+                "error": format!("stored but fetch failed: {e:#}"),
+                "message": "Storage node stored a test blob but could not read it back.",
             }))
         }
     };
@@ -1451,8 +1650,133 @@ fn op_probe_storage(args: &Value) -> *mut c_char {
         "ok": roundtrip,
         "latency_ms": start.elapsed().as_millis(),
         "cid": stored.cid,
-        "bytes": fetched.len()
+        "bytes": fetched.len(),
+        "storage": detection_json(&detection),
+        "message": detection.source.plain(),
     }))
+}
+
+/// Auto-detect storage without writing anything: local node first, then
+/// the public read fallback, else the pinned advanced endpoint. Drives
+/// the app's one storage status line at startup.
+fn op_storage_status(args: &Value) -> *mut c_char {
+    let Some(st) = state_snapshot(args) else {
+        return err("osm not open: call open first");
+    };
+    if st.memory {
+        return ok(json!({
+            "source": "configured",
+            "read_url": "memory",
+            "write_url": "memory",
+            "local_reachable": false,
+            "public_reachable": false,
+            "message": "Storage: in-memory demo storage.",
+        }));
+    }
+    let public = if st.public_storage_url.trim().is_empty() {
+        None
+    } else {
+        Some(st.public_storage_url.as_str())
+    };
+    let detection = block_on(detect_storage(Some(&st.storage_url), public));
+    ok(detection_json(&detection))
+}
+
+/// Faucet service base URL from state, or a plain not-configured error.
+/// The faucet wallet lives in the service, never in this app.
+fn faucet_base(st: &AppState) -> Result<String, String> {
+    let url = st.faucet_url.trim().trim_end_matches('/');
+    if url.is_empty() {
+        Err("The faucet is not configured yet. Set its URL in advanced settings.".to_string())
+    } else {
+        Ok(url.to_string())
+    }
+}
+
+/// Ask the faucet service whether it can pay right now.
+fn op_faucet_status(args: &Value) -> *mut c_char {
+    let Some(st) = state_snapshot(args) else {
+        return err("osm not open: call open first");
+    };
+    let base = match faucet_base(&st) {
+        Ok(b) => b,
+        Err(e) => return ok(json!({ "configured": false, "message": e })),
+    };
+    let result = block_on(async {
+        reqwest::Client::new()
+            .get(format!("{base}/health"))
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| format!("faucet did not answer: {e}"))?
+            .json::<Value>()
+            .await
+            .map_err(|e| format!("faucet sent an unreadable reply: {e}"))
+    });
+    match result {
+        Ok(mut v) => {
+            if let Value::Object(ref mut map) = v {
+                map.insert("configured".into(), json!(true));
+            }
+            ok(v)
+        }
+        Err(e) => ok(json!({ "configured": true, "ok": false, "message": e })),
+    }
+}
+
+/// Claim one faucet top-up for the registrar account. The service
+/// enforces one claim per account per period and the balance threshold;
+/// this op only forwards the account id (no keys anywhere near it).
+fn op_faucet_claim(args: &Value) -> *mut c_char {
+    let Some(st) = state_snapshot(args) else {
+        return err("osm not open: call open first");
+    };
+    let account_raw = str_arg(args, "account")
+        .or_else(|| str_arg(args, "registrar_hex"))
+        .unwrap_or_else(|| st.registrar_hex.clone());
+    if account_raw.trim().is_empty() {
+        return err("Connect Wallez or set a registrar account first, then claim.");
+    }
+    let account = match parse_account(&account_raw) {
+        Ok(a) => a,
+        Err(e) => return err(format!("registrar account: {e}")),
+    };
+    let base = match faucet_base(&st) {
+        Ok(b) => b,
+        Err(e) => return err(e),
+    };
+    let initial_key = str_arg(args, "initial_key");
+    let result = block_on(async {
+        let mut body = json!({ "account": account.to_string() });
+        if let Some(key) = initial_key {
+            body["initial_key"] = json!(key);
+        }
+        let resp = reqwest::Client::new()
+            .post(format!("{base}/claim"))
+            .timeout(Duration::from_secs(120))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("faucet did not answer: {e}"))?;
+        let status = resp.status();
+        let v = resp
+            .json::<Value>()
+            .await
+            .map_err(|e| format!("faucet sent an unreadable reply: {e}"))?;
+        if status.is_success() {
+            Ok(v)
+        } else {
+            Err(v
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("The faucet refused the claim.")
+                .to_string())
+        }
+    });
+    match result {
+        Ok(v) => ok(v),
+        Err(e) => err(e),
+    }
 }
 
 /// Sign + submit a registration tx in-app using the LEZ wallet at
@@ -1460,10 +1784,27 @@ fn op_probe_storage(args: &Value) -> *mut c_char {
 /// poll take minutes): returns {job_id} immediately; poll job_status for
 /// the result. The wallet must already exist (create_wallet example).
 fn op_sign_tx(args: &Value) -> *mut c_char {
-    let Some(region) = str_arg(args, "region") else {
-        return err("sign_tx requires region");
+    // Embedded-wallet fallback for every anchoring shape: one region
+    // (`region`), a batch (`regions`, comma-separated, one batch tx), or
+    // registry Init (`kind: "init"`). When Wallez is connected the app
+    // proposes the same built tx through proposePubTx instead.
+    let kind = str_arg(args, "kind").unwrap_or_default();
+    let regions: Vec<String> = if let Some(spec) = str_arg(args, "regions") {
+        spec.split(',')
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(String::from)
+            .collect()
+    } else if let Some(region) = str_arg(args, "region") {
+        vec![region]
+    } else {
+        Vec::new()
     };
-    let Some(reg_hex) = str_arg(args, "registrar_hex") else {
+    if kind != "init" && regions.is_empty() {
+        return err("sign_tx requires region (or regions, or kind init)");
+    }
+    let Some(reg_hex) = str_arg(args, "registrar_hex").or_else(|| str_arg(args, "owner_hex"))
+    else {
         return err("sign_tx requires registrar_hex (32-byte hex or base58)");
     };
     let registrar = match parse_account(&reg_hex) {
@@ -1473,36 +1814,61 @@ fn op_sign_tx(args: &Value) -> *mut c_char {
     let Some(st) = state_snapshot(args) else {
         return err("osm not open: call open first");
     };
-    // Build the registration tx (same path as op_register).
-    let rec = match client(&st)
-        .catalog()
-        .into_iter()
-        .find(|c| c.region == region)
-    {
-        Some(r) => r,
-        None => {
-            return err(format!(
-                "{region} is not in the local catalog (host it first)"
-            ))
-        }
-    };
-    let cid = match &rec.cid {
-        Some(c) => c.clone(),
-        None => return err(format!("catalog record for {region} has no cid")),
-    };
-    let snap = crate::HostedSnapshot {
-        region: rec.region.clone(),
-        cid,
-        checksum: rec.md5,
-        version: rec.version,
-        bytes: 0,
-        path: rec.path.clone(),
-    };
     let program_account = match require_program_account(&st) {
         Ok(a) => a,
         Err(e) => return err(e.to_string()),
     };
-    let built = build_register_region(&program_account, &registrar, &snap.registration(None));
+    let (built, region_label) = if kind == "init" {
+        (
+            build_init(&program_account, &registrar),
+            "registry init".to_string(),
+        )
+    } else {
+        let catalog = client(&st).catalog();
+        let mut regs = Vec::with_capacity(regions.len());
+        for region in &regions {
+            let rec = match catalog.iter().find(|c| &c.region == region) {
+                Some(r) => r,
+                None => {
+                    return err(format!(
+                        "{region} is not in the local catalog (host it first)"
+                    ))
+                }
+            };
+            let cid = match &rec.cid {
+                Some(c) => c.clone(),
+                None => return err(format!("catalog record for {region} has no cid")),
+            };
+            let snap = crate::HostedSnapshot {
+                region: rec.region.clone(),
+                cid,
+                checksum: rec.md5,
+                version: rec.version,
+                bytes: 0,
+                path: rec.path.clone(),
+            };
+            regs.push(snap.registration(None));
+        }
+        if regs.len() == 1 {
+            (
+                build_register_region(&program_account, &registrar, &regs[0]),
+                regions[0].clone(),
+            )
+        } else {
+            if regs.len() > crate::registry::MAX_BATCH {
+                return err(format!(
+                    "batch registration takes at most {} regions, got {}",
+                    crate::registry::MAX_BATCH,
+                    regs.len()
+                ));
+            }
+            (
+                build_register_regions_batch(&program_account, &registrar, &regs),
+                regions.join(","),
+            )
+        }
+    };
+    let region = region_label;
     let seq_url = st.sequencer_url.clone();
     let wallet_dir = str_arg(args, "wallet_dir").map(PathBuf::from);
     let pw = str_arg(args, "wallet_password").unwrap_or_else(|| "testpw".to_string());
@@ -1927,6 +2293,70 @@ mod tests {
         let b = parse_account(&a.to_string()).unwrap();
         assert_eq!(a.value(), b.value());
         assert!(parse_account("0123").is_err());
+    }
+
+    #[test]
+    fn ffi_tx_json_carries_wallez_envelope_and_config() {
+        // Headless anchoring journey: open with faucet/public-storage
+        // config, build Init, and check the exact envelope QML passes to
+        // proposePubTx (mentions, calldata, root, payer, description).
+        let (state, cache) = fresh_state();
+        let r = invoke(
+            "open",
+            &json!({
+                "state_path": state, "cache_dir": cache, "memory": true,
+                "program_account_hex": PROGRAM_ACCOUNT_HEX,
+                "public_storage_url": "https://public.example",
+                "faucet_url": "https://faucet.example",
+                "session": "wallez-test",
+            }),
+        );
+        assert!(r["ok"].as_bool().unwrap(), "{r}");
+        assert_eq!(r["result"]["public_storage_url"], "https://public.example");
+        assert_eq!(r["result"]["faucet_url"], "https://faucet.example");
+        // Empty storage_url is auto-detect mode, not a dead endpoint.
+        assert_eq!(r["result"]["storage_url"], "");
+
+        let owner_hex = "07".repeat(32);
+        let r = invoke(
+            "init",
+            &json!({ "owner_hex": owner_hex, "session": "wallez-test" }),
+        );
+        assert!(r["ok"].as_bool().unwrap(), "{r}");
+        let wallez = &r["result"]["wallez"];
+        assert_eq!(wallez["root_index"], 0);
+        assert_eq!(wallez["calldata_hex"], r["result"]["instruction_hex"]);
+        assert_eq!(
+            wallez["description"],
+            "Initialize the OpenStreetMap registry"
+        );
+        let mentions = wallez["mentions"].as_array().unwrap();
+        assert_eq!(mentions.len(), 2);
+        assert_eq!(mentions[0]["kind"], "public_pda");
+        assert_eq!(
+            mentions[0]["seed_hex"],
+            hex::encode(crate::registry::REGISTRY_SEED)
+        );
+        assert_eq!(mentions[1]["kind"], "public");
+        assert_eq!(mentions[1]["authorizes"], true);
+        assert_eq!(wallez["payer_id"], mentions[1]["account_id"]);
+        // Payer parses back to the owner account.
+        let payer = parse_account(wallez["payer_id"].as_str().unwrap()).unwrap();
+        assert_eq!(hex::encode(payer.value()), owner_hex);
+
+        // Faucet claim without a registrar account fails plainly, before
+        // any network call.
+        let r = invoke("faucet_claim", &json!({ "session": "wallez-test" }));
+        assert!(!r["ok"].as_bool().unwrap(), "{r}");
+        assert!(r["error"].as_str().unwrap().contains("registrar"), "{r}");
+
+        // Storage status in memory mode is a plain sentence.
+        let r = invoke("storage_status", &json!({ "session": "wallez-test" }));
+        assert!(r["ok"].as_bool().unwrap(), "{r}");
+        assert!(r["result"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Storage: "));
     }
 
     /// `lookup_bulk` against an unreachable sequencer: the op still succeeds

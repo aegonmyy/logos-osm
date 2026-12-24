@@ -94,11 +94,113 @@ pub struct OsmTxBuilt {
     pub instruction: Vec<u8>,
 }
 
+/// One actor mention in the shape WallezKit's `proposePubTx` takes
+/// (evice-labs/e-wallet-kit): the Basecamp app passes the array straight
+/// through, and Wallez shows its approval modal before signing with the
+/// connected account. Account and program ids are the base58 form wallets
+/// display; `seed_hex` carries the PDA admission seed without which a
+/// brand-new region PDA reverts simulation as "declared public but not
+/// admitted".
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WallezMention {
+    /// `"public"` (signs), `"public_no_sign"`, or `"public_pda"`.
+    pub kind: String,
+    /// The declared account, base58.
+    pub account_id: String,
+    /// The program whose actor state this mention selects, base58.
+    pub program_id: String,
+    /// For `public_pda`: the program the PDA is derived under, base58.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pda_program: Option<String>,
+    /// For `public_pda`: the 32-byte admission seed, hex.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed_hex: Option<String>,
+    /// Whether this mention grants authority over the actor state: true
+    /// for the signer (by signature) and for PDAs (by seed evidence).
+    pub authorizes: bool,
+}
+
+/// The unsigned transaction envelope the app hands to WallezKit's
+/// `proposePubTx(mentions, calldata_hex, options, callback)`. The core
+/// builds it; it never sees a key. `payer_id` is the signer, who also
+/// pays the fee.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WallezEnvelope {
+    pub mentions: Vec<WallezMention>,
+    /// borsh-encoded root message, hex (the `calldataHex` argument).
+    pub calldata_hex: String,
+    /// Index of the root actor in `mentions` (`options.rootIndex`).
+    pub root_index: usize,
+    /// Fee payer / signer account, base58 (`options.payerId`).
+    pub payer_id: String,
+    /// Plain-language summary Wallez shows in its approval modal
+    /// (`options.description`).
+    pub description: String,
+}
+
 impl OsmTxBuilt {
     /// The root actor the message is delivered to.
     #[must_use]
     pub fn root_actor(&self) -> Actor {
         Actor::new(self.accounts[self.root], self.program_account_id)
+    }
+
+    /// The WallezKit mentions for this transaction: the signer as a
+    /// signing `public` mention, every PDA as `public_pda` carrying its
+    /// admission seed, all selecting this program's actor state. This is
+    /// the JSON twin of [`OsmTxBuilt::mentions`] — same actors, same
+    /// order, same authorization — for a wallet the app does not hold
+    /// keys for.
+    #[must_use]
+    pub fn wallez_mentions(&self) -> Vec<WallezMention> {
+        let program = self.program_account_id.to_string();
+        self.accounts
+            .iter()
+            .zip(self.seeds.iter())
+            .map(|(a, seed)| {
+                if *a == self.signer {
+                    WallezMention {
+                        kind: "public".to_string(),
+                        account_id: a.to_string(),
+                        program_id: program.clone(),
+                        pda_program: None,
+                        seed_hex: None,
+                        authorizes: true,
+                    }
+                } else if let Some(seed) = seed {
+                    WallezMention {
+                        kind: "public_pda".to_string(),
+                        account_id: a.to_string(),
+                        program_id: program.clone(),
+                        pda_program: Some(program.clone()),
+                        seed_hex: Some(hex::encode(seed)),
+                        authorizes: true,
+                    }
+                } else {
+                    WallezMention {
+                        kind: "public_no_sign".to_string(),
+                        account_id: a.to_string(),
+                        program_id: program.clone(),
+                        pda_program: None,
+                        seed_hex: None,
+                        authorizes: false,
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// The full unsigned envelope for `proposePubTx`, with the approval
+    /// description the caller wants Wallez to show.
+    #[must_use]
+    pub fn wallez_envelope(&self, description: impl Into<String>) -> WallezEnvelope {
+        WallezEnvelope {
+            mentions: self.wallez_mentions(),
+            calldata_hex: hex::encode(&self.instruction),
+            root_index: self.root,
+            payer_id: self.signer.to_string(),
+            description: description.into(),
+        }
     }
 
     /// The wallet mentions for submission: the signer signs selecting this
@@ -595,5 +697,82 @@ mod tests {
             .map(|p| registration(p))
             .collect();
         check(&build_register_regions_batch(&prog(), &registrar(), &regs));
+    }
+
+    #[test]
+    fn wallez_envelope_matches_wallet_mentions() {
+        // The envelope the app hands to WallezKit proposePubTx must declare
+        // exactly the actors the embedded-wallet path declares, in the
+        // same order, with the signer signing and every PDA carrying the
+        // seed that derives its account. Checked for Init, single-region,
+        // and batch shapes.
+        let regs: Vec<RegionRegistration> = ["nigeria", "china/henan"]
+            .iter()
+            .map(|p| registration(p))
+            .collect();
+        let builts = [
+            build_init(&prog(), &registrar()),
+            build_register_region(&prog(), &registrar(), &registration("nigeria")),
+            build_register_regions_batch(&prog(), &registrar(), &regs),
+        ];
+        for built in &builts {
+            let env = built.wallez_envelope("Register on OpenStreetMap registry");
+            assert_eq!(env.root_index, 0);
+            assert_eq!(env.payer_id, registrar().to_string());
+            assert_eq!(env.calldata_hex, hex::encode(&built.instruction));
+            assert_eq!(env.mentions.len(), built.accounts.len());
+            // The root mention is the registry PDA, seed-admitted.
+            assert_eq!(env.mentions[0].kind, "public_pda");
+            assert_eq!(
+                env.mentions[0].account_id,
+                registry_pda(&prog()).to_string()
+            );
+            assert_eq!(
+                env.mentions[0].seed_hex.as_deref(),
+                Some(hex::encode(REGISTRY_SEED).as_str())
+            );
+            for (mention, account) in env.mentions.iter().zip(built.accounts.iter()) {
+                assert_eq!(mention.account_id, account.to_string());
+                assert_eq!(mention.program_id, prog().to_string());
+                if *account == built.signer {
+                    assert_eq!(mention.kind, "public");
+                    assert!(mention.authorizes);
+                    assert!(mention.seed_hex.is_none());
+                } else {
+                    assert_eq!(mention.kind, "public_pda");
+                    assert!(mention.authorizes);
+                    assert_eq!(
+                        mention.pda_program.as_deref(),
+                        Some(prog().to_string().as_str())
+                    );
+                    // The seed in the envelope derives the declared PDA:
+                    // this is the admission evidence Wallez forwards.
+                    let seed: [u8; 32] = hex::decode(mention.seed_hex.as_ref().unwrap())
+                        .unwrap()
+                        .try_into()
+                        .unwrap();
+                    assert_eq!(
+                        AccountId::for_public_pda(&prog(), &PdaSeed::new(seed)),
+                        *account
+                    );
+                }
+            }
+            // The envelope round-trips through JSON unchanged: it crosses
+            // the FFI as JSON and QML passes it to proposePubTx as-is.
+            let json = serde_json::to_string(&env).unwrap();
+            let back: WallezEnvelope = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, env);
+        }
+        // Region seeds are the guest's region seeds, not placeholders.
+        let built = build_register_region(&prog(), &registrar(), &registration("nigeria"));
+        let env = built.wallez_envelope("x");
+        assert_eq!(
+            env.mentions[1].seed_hex.as_deref(),
+            Some(hex::encode(osm_core::region_seed("nigeria")).as_str())
+        );
+        assert_eq!(
+            env.mentions[1].account_id,
+            region_pda(&prog(), "nigeria").to_string()
+        );
     }
 }

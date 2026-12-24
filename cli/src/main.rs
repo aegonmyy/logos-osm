@@ -24,7 +24,7 @@ use logos_osm::registry::{
     build_init, build_register_region, build_register_regions_batch, region_pda, OsmTxBuilt,
     RegionEntry,
 };
-use logos_osm::storage::{CodexStorage, MemoryStorage};
+use logos_osm::storage::{CodexStorage, FallbackStorage, MemoryStorage};
 use logos_osm::{OsmClient, UpdateStatus};
 use sequencer_service_rpc::{RpcClient as _, SequencerClient, SequencerClientBuilder};
 use serde::Serialize;
@@ -41,6 +41,10 @@ struct Cli {
     /// Logos Storage (Codex) REST endpoint.
     #[arg(long, env = "OSM_STORAGE_URL", default_value = "http://127.0.0.1:8080")]
     storage_url: String,
+    /// Public read-only Logos Storage endpoint reads fall back to when
+    /// the local node does not answer. Writes always go to the local node.
+    #[arg(long, env = "OSM_PUBLIC_STORAGE_URL")]
+    public_storage_url: Option<String>,
     /// Use the in-memory storage backend (offline demo; nothing persists).
     #[arg(long)]
     memory_storage: bool,
@@ -237,6 +241,8 @@ struct TxCmd {
     instruction_hex: String,
     /// Instruction encoding marker.
     encoding: &'static str,
+    /// Unsigned WallezKit `proposePubTx` envelope for the same tx.
+    wallez: logos_osm::registry::WallezEnvelope,
 }
 
 fn hex32(bytes: [u8; 32]) -> String {
@@ -263,6 +269,7 @@ fn print_tx(
         signer_hex: account_hex(signer),
         instruction_hex: hex::encode(&built.instruction),
         encoding: "borsh",
+        wallez: built.wallez_envelope(format!("{label} on the OpenStreetMap registry")),
     };
     println!("--- {label} transaction (submit via the wallet) ---");
     println!("{}", serde_json::to_string_pretty(&cmd).unwrap());
@@ -458,9 +465,14 @@ async fn main() -> Result<()> {
                 let r: anyhow::Result<()> = $body(client).await;
                 r
             } else {
-                let client: OsmClient<CodexStorage> =
-                    OsmClient::new(CodexStorage::new(&cli.storage_url), &cli.cache)
-                        .with_geofabrik_base(&cli.geofabrik);
+                let client: OsmClient<FallbackStorage> = OsmClient::new(
+                    FallbackStorage::new(
+                        CodexStorage::new(&cli.storage_url),
+                        cli.public_storage_url.as_deref().map(CodexStorage::new),
+                    ),
+                    &cli.cache,
+                )
+                .with_geofabrik_base(&cli.geofabrik);
                 let r: anyhow::Result<()> = $body(client).await;
                 r
             }
