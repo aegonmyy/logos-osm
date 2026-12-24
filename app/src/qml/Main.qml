@@ -132,7 +132,7 @@ Item {
             return "Connecting to Wallez..."
         if (wallet.lastError && wallet.lastError.length)
             return root.plainWalletError(wallet.lastError)
-        return "Not connected. Connect Wallez to use its account as registrar, or set one up below."
+        return "Not connected. Connect Wallez (needs the Wallez app installed and unlocked), or use the built-in app wallet - no install needed."
     }
 
     function shortAddress(addr) {
@@ -3153,6 +3153,12 @@ Item {
                 tip: "Connect your Wallez account. It becomes the registrar, and registration approvals go to Wallez."
                 enabled: !wallet.isConnecting
                 onClicked: connectModal.open()
+            }
+            SButton {
+                visible: !root.walletConnected
+                text: "Use app wallet"
+                tip: "No Wallez install needed: generate or import a wallet inside this app. It signs registrations itself. Connect Wallez instead if you want approvals in your wallet app."
+                onClicked: walletPopup.open()
             }
             RowLayout {
                 visible: root.walletConnected

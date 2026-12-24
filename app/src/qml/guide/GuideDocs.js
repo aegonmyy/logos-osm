@@ -64,6 +64,51 @@ in the wallet app, in whatever storage it keeps them in. A bug in this
 module can produce a wrong transaction; it cannot produce a signature.`
 
 },
+    "wallet": {
+        title: "Which wallet do you need?",
+        body: `# Which wallet do you need?
+
+Browsing regions, fetching snapshots, and restoring them need no wallet
+at all. A wallet is only needed to **register** a region on-chain
+(anchoring): the registration transaction must be signed by the
+registrar account, and that account needs a small balance for the fee.
+There are two ways to sign, and either works.
+
+## Option A: Wallez (approvals in your wallet app)
+
+Wallez is a separate Basecamp wallet. It is **not** pulled in
+automatically when you install this app, because it lives in a
+different catalog and only ships for Linux x86_64 and macOS Apple
+Silicon. To use it:
+
+1. In Basecamp, open Settings, Package Repositories, and add the Evice
+   catalog:
+   https://raw.githubusercontent.com/evice-labs/evice-catalog/main/logos-repo.json
+2. Install **Wallez Module** and **Wallez**.
+3. Open Wallez, create or restore your vault, and unlock it. Fund a
+   Public account if it is empty.
+4. Back here, press **Connect Wallez** and approve the connection. The
+   connected account becomes your registrar, and each anchoring asks
+   Wallez to approve the registration.
+
+If Wallez is locked, not set up, or not installed, connecting fails
+with a plain message saying which. Nothing breaks: use Option B.
+
+## Option B: the built-in app wallet (no install)
+
+Press **Use app wallet** (or Setup wallet in the Connect section) to
+generate a fresh wallet inside this app, or import one from a recovery
+phrase. It is stored at ~/.logos-osm/wallet/ and signs registrations
+itself, with no approval step. Write the recovery mnemonic down: it is
+shown once and is the only way back in if the wallet file is lost.
+
+## Paying the fee: the faucet
+
+Whichever wallet you use, a brand-new registrar account starts empty.
+**Claim faucet top-up** in the header asks the faucet service for a
+small balance, enough for the first registration fee: one claim per
+account per day, only while the balance is low.`
+    },
     "hosting": {
         title: "Fetching regions to your node",
         body: `# Fetching regions to your node
@@ -259,7 +304,7 @@ distinct registrars, the adoption bar is met.`
 };
 
 // The doc list order the Guide tab renders.
-const order = ["how-it-works", "hosting", "fetching", "register-onchain"];
+const order = ["how-it-works", "wallet", "hosting", "fetching", "register-onchain"];
 
 function doc(id) {
     return docs[id] || null

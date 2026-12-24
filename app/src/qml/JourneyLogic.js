@@ -75,8 +75,10 @@ function plainError(err) {
         return "The wallet rejected the request. Nothing was submitted.";
     if (e.indexOf("already running") !== -1)
         return "Another fetch or restore is already running. Wait for it to finish.";
-    if (e.indexOf("e_wallet_core") !== -1 || e.indexOf("not available") !== -1)
-        return "Wallez is not available here. Install and open the Wallez app in Basecamp, then connect again.";
+    if (e.indexOf("e_wallet_core") !== -1 || e.indexOf("not available") !== -1
+            || e.toLowerCase().indexOf("module not found") !== -1
+            || e.toLowerCase().indexOf("no such module") !== -1)
+        return "Wallez is not installed. Add the Evice catalog in Basecamp (Settings, Package Repositories: raw.githubusercontent.com/evice-labs/evice-catalog/main/logos-repo.json), install Wallez Module and Wallez, unlock it, then connect again. Or use the built-in app wallet below - no install needed.";
     if (e.indexOf("locked") !== -1 || e.indexOf("Locked") !== -1)
         return "Wallez is locked. Unlock it in the Wallez app, then connect again.";
     if (e.indexOf("not initialized") !== -1 || e.indexOf("Null engine") !== -1)

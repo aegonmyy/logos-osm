@@ -49,7 +49,9 @@ assert.deepEqual(logic.chunkRegions([]), []);
 assert.match(logic.plainError("germany is not in the local catalog (host it first)"), /Fetch it first/);
 assert.match(logic.plainError("InsufficientFundsError"), /faucet top-up/);
 assert.match(logic.plainError("user rejected"), /Nothing was submitted/);
-assert.match(logic.plainError("e_wallet_core not available"), /Install and open the Wallez app/);
+assert.match(logic.plainError("e_wallet_core not available"), /Wallez is not installed/);
+assert.match(logic.plainError("module not found: e_wallet_core"), /Evice catalog/);
+assert.match(logic.plainError("Module not found"), /built-in app wallet/);
 assert.equal(logic.plainError("The faucet is low on funds right now."), "The faucet is low on funds right now.");
 assert.match(logic.plainError(""), /Try again/);
 
@@ -97,6 +99,7 @@ for (const needle of [
   "model.registrars",
   "Step 1 of 3",
   "Step 3 of 3",
+  "Use app wallet",
 ]) {
   assert.ok(main.includes(needle), `Main.qml is missing UI wiring: ${needle}`);
 }
