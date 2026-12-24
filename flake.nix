@@ -34,9 +34,15 @@
 
       # The OSM core module. Its Rust core (liblogos_osm.so on Linux,
       # .dylib on macOS, .dll on Windows) is loaded at runtime via dlopen.
-      # All three are pre-built and committed under module/vendor/<system>/
-      # (Linux and Windows via scripts, macOS via the build-darwin-cdylib
-      # workflow). The external_libraries + vendor_path mechanism stages
+      # They are pre-built and committed under module/vendor/<system>/
+      # (x86_64-linux and aarch64-linux via the build-linux-cdylib
+      # workflow, aarch64-darwin via build-darwin-cdylib, Windows via
+      # scripts/build-windows-cdylib.sh).
+      # Packaging does not compile the core, so a stale vendored binary
+      # ships silently: scripts/check-vendored-core.sh (CI:
+      # vendored-core-check) fails when a shipped core is missing or
+      # predates the SDK source. The external_libraries + vendor_path
+      # mechanism stages
       # the right one per platform, and metadata `include` lists all three
       # spellings so the builder copies whichever it finds.
       osmModule = logos-module-builder.lib.mkLogosModule {

@@ -324,6 +324,17 @@ jobs:
           fi
           if [ "$MISSING" -ne 0 ]; then exit 1; fi
           echo "All required runtime files present."
+          # Presence is not currency: catalog 1.8.0 bundled a pre-v0.4
+          # core that failed every registry read (unknown field
+          # actor_states). The packaged core must carry the current
+          # account-schema marker.
+          mkdir -p /tmp/lgx-check && tar -xzf "$LGX" -C /tmp/lgx-check
+          PACKAGED=$(find /tmp/lgx-check -name "liblogos_osm.so" | head -1)
+          if ! grep -a -q actor_states "$PACKAGED"; then
+            echo "::error::packaged liblogos_osm.so predates the v0.4 account schema (no actor_states) - rebuild module/vendor/x86_64-linux from current source"
+            exit 1
+          fi
+          echo "Packaged core carries the v0.4 account schema."
 
       - name: Verify app .lgx bundles WallezKit
         # Main.qml imports "WallezKit" at runtime; the flake copies the
