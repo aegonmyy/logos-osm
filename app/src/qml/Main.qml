@@ -131,7 +131,7 @@ Item {
         if (wallet.isConnecting)
             return "Connecting to Wallez..."
         if (root.wallezState === "unavailable")
-            return "Wallez not installed. Use the built-in app wallet, or install Wallez from the Evice catalog (How to install, above)."
+            return "Wallez not installed. Use the built-in app wallet, or install Wallez from Package Manager (How to install, above)."
         if (root.wallezState === "checking")
             return "Checking for Wallez... The built-in app wallet works either way."
         if (wallet.lastError && wallet.lastError.length)
