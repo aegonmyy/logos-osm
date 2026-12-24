@@ -97,13 +97,18 @@ if [ ! -f "$RSN_DIR/lib/libmcfgthread.a" ]; then
 fi
 
 # 4. Build.
+# Link with the g++ driver, not gcc: the circuits poc objects are C++
+# (nlohmann::json + std::__cxx11 strings) and the gcc driver resolves
+# -lstdc++ to a libstdc++ whose ABI does not carry those symbols
+# (1206 undefined references, 2026-12-24). Static libstdc++/libgcc so
+# the DLL does not import libstdc++-6.dll at runtime.
 RAPIDSNARK_LIB_DIR="$RSN_DIR/lib" \
 LBC_ROOT_DIR="$LBC_DIR" \
-CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc-posix \
+CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-g++-posix \
 CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc-posix \
 CXX_x86_64_pc_windows_gnu=x86_64-w64-mingw32-g++-posix \
 AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar \
-RUSTFLAGS="-C link-arg=-L$RSN_DIR/lib -C link-arg=-lmcfgthread -C link-arg=-lssp -C link-arg=-lkernel32 -C link-arg=-lntdll" \
+RUSTFLAGS="-C link-arg=-L$RSN_DIR/lib -C link-arg=-lmcfgthread -C link-arg=-lssp -C link-arg=-lkernel32 -C link-arg=-lntdll -C link-arg=-static-libstdc++ -C link-arg=-static-libgcc" \
 cargo build -p logos-osm --release --target x86_64-pc-windows-gnu
 
 DLL="target/x86_64-pc-windows-gnu/release/logos_osm.dll"
