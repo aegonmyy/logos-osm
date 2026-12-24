@@ -100,7 +100,7 @@ function wallezAvailability(raw) {
 // The one install-guidance sentence: header tooltip, guidance popup,
 // and the plain-error mapping all say the same thing.
 function wallezInstallGuidance() {
-    return "Wallez is not installed. Add the Evice catalog in Basecamp (Settings, Package Repositories: raw.githubusercontent.com/evice-labs/evice-catalog/main/logos-repo.json), install Wallez Module and Wallez, unlock it, then connect again. Or use the built-in app wallet below - no install needed.";
+    return "Wallez is not installed. It is offered as an optional package when installing this app from the logos-osm catalog, no extra catalog needed: reinstall or update osm_app in Package Manager and keep Wallez Module checked, then unlock Wallez and connect again. On Windows and Linux ARM there is no Wallez build yet. Or use the built-in app wallet below - no install needed.";
 }
 
 // Plain-language errors: map known opaque failures to one sentence

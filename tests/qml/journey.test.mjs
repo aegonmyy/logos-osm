@@ -50,7 +50,7 @@ assert.match(logic.plainError("germany is not in the local catalog (host it firs
 assert.match(logic.plainError("InsufficientFundsError"), /faucet top-up/);
 assert.match(logic.plainError("user rejected"), /Nothing was submitted/);
 assert.match(logic.plainError("e_wallet_core not available"), /Wallez is not installed/);
-assert.match(logic.plainError("module not found: e_wallet_core"), /Evice catalog/);
+assert.match(logic.plainError("module not found: e_wallet_core"), /no extra catalog needed/);
 assert.match(logic.plainError("Module not found"), /built-in app wallet/);
 assert.equal(logic.plainError("The faucet is low on funds right now."), "The faucet is low on funds right now.");
 assert.match(logic.plainError(""), /Try again/);
@@ -95,7 +95,7 @@ assert.equal(logic.wallezAvailability("module not found: e_wallet_core"), "unava
 assert.equal(logic.wallezAvailability(""), "unknown");
 assert.equal(logic.wallezAvailability(null), "unknown");
 assert.equal(logic.wallezAvailability(undefined), "unknown");
-assert.match(logic.wallezInstallGuidance(), /Evice catalog/);
+assert.match(logic.wallezInstallGuidance(), /no extra catalog needed/);
 assert.match(logic.wallezInstallGuidance(), /built-in app wallet/);
 
 // One status line: anchoring beats transient beats wallet+storage.

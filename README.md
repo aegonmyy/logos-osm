@@ -305,12 +305,11 @@ If you prefer a GUI over the CLI, install the modules in
    distribution app, install `osm` and `osm_consumer` instead.
 3. Pick a wallet for registering regions (browsing, fetching, and
    restoring need none). Two options, either works:
-   - **Wallez** (approvals in your wallet app): not pulled in
-     automatically, because it lives in the Evice catalog and ships
-     only for Linux x86_64 and macOS Apple Silicon. Add
-     `https://raw.githubusercontent.com/evice-labs/evice-catalog/main/logos-repo.json`
-     under Settings, Package Repositories, install **Wallez Module**
-     and **Wallez**, create/restore and unlock your vault, then press
+   - **Wallez** (approvals in your wallet app): offered as an
+     optional package in the osm_app install dialog, checked by
+     default, through this catalog includes. No extra catalog
+     needed. It ships only for Linux x86_64 and macOS Apple
+     Silicon. Create/restore and unlock your vault, then press
      **Connect Wallez** in this app. The connected account becomes
      your registrar; anchoring asks Wallez to approve each
      registration.
