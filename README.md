@@ -11,7 +11,7 @@ registry is deployed on testnet v0.4, and each region's map data is stored on
 a Logos Storage node with its checksum recorded on-chain. You can browse the
 registry, fetch any region, and verify the data yourself without a wallet.
 
-Public storage node: `http://185.22.110.22` (read-only)
+Public storage node: `http://103.45.247.114:8082` (read-only; temporary, host expires 2026-12-29)
 Sequencer: `https://testnet.lez.logos.co`
 
 ## What it does
@@ -123,7 +123,7 @@ a publicly reachable storage node.
 | Program account (hex) | `e5f426063b8c8092fecb95f6459cbe728df5879574245bcca252cb1ce5842ca0` |
 | Guest image ID | `e4a00dc9c4123cc18bd13ca1e0597cdf6e7d145f51084d11cb3b6404083e324d` |
 | Registrar (signer) | `e3762264a88c01d6c55edb753653bfe54a609b089937779152143ba503c6b1df` (`GJv2WVZARxHgv7ivuRsppmtTLQmeYoVbMs3h7RdkvcVc`) |
-| Public storage node | `http://185.22.110.22` (read-only, writes blocked) |
+| Public storage node | `http://103.45.247.114:8082` (read-only proxy, writes/debug blocked; temporary, host expires 2026-12-29) |
 | Hosted blobs | 29 PBF snapshots (42 total including test artifacts) |
 
 #### Registered regions (27 entries, 26 countries)
@@ -152,8 +152,8 @@ Fetch a hosted blob by its on-chain CID and verify the MD5:
 
 ```sh
 curl -o henan.osm.pbf \
-  http://185.22.110.22/api/storage/v1/data/zDvZRwzkwXzgs1k65JVtmB9oUhm3TwPEszHRrciQw7w3o5NJKtfP/network/stream
-md5sum henan.osm.pbf   # should match the on-chain checksum
+  http://103.45.247.114:8082/api/storage/v1/data/zDvZRwzkwXzgs1k65JVtmB9oUhm3TwPEszHRrciQw7w3o5NJKtfP/network/stream
+md5sum henan.osm.pbf   # 8760327c8ce51b93f4efeaa89d4797d9 (52,128,072 bytes)
 ```
 
 The earlier v0.3 deployment did not carry over to the v0.4 testnet; the

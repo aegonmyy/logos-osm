@@ -1,0 +1,10 @@
+[Unit]
+Description=Block external raw Logos Storage API ports (read-only proxy on 8082 stays public)
+After=docker.service
+Wants=docker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/osm-storage-firewall.sh
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
