@@ -301,12 +301,15 @@ If you prefer a GUI over the CLI, install the modules in
 2. Install `osm` (the SDK) and `osm_app` (the distribution app).
    If you only need to resolve regions to their CIDs without the full
    distribution app, install `osm` and `osm_consumer` instead.
-3. Point the app at your Codex node and the testnet:
-   ```
-   Storage URL:  your local Codex node (e.g. http://127.0.0.1:8080)
-   Sequencer:    https://testnet.lez.logos.co
-   Program:      GUeHm9sxNucLvddwe8nbbbuzG6ZTyGkyhVFhykGmFaz3
-   ```
+3. Connect Wallez in the app. The connected account becomes your
+   registrar; anchoring a fetched region asks Wallez to approve the
+   registration (the embedded app wallet is the fallback when Wallez
+   is not connected). Storage is detected automatically: your local
+   Logos Storage node when it answers, otherwise the public read-only
+   node for downloads. Endpoint overrides (storage, public node,
+   faucet, Geofabrik) live under Advanced settings in the Connect
+   section. A new registrar account can claim a small faucet top-up
+   for its first registration fee; see [`docs/faucet.md`](docs/faucet.md).
 
 The app has three tabs: Host/Registrar (host and register regions), Regions
 (browse the set and see on-chain status), and Consumer (fetch, import,
@@ -343,6 +346,7 @@ nix build ./app#lgx-portable        # the app alone (app/flake.nix)
 
 ```sh
 cargo test --workspace --lib --bins --exclude osm-guest-builder
+node tests/qml/journey.test.mjs   # headless app journey logic
 cargo test -p osm-integration-tests --test offchain_live
 cargo test --release -p osm-integration-tests --test cycle_profile -- --ignored
 ```
