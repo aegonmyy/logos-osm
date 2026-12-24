@@ -9,6 +9,13 @@
 
   inputs = {
     logos-module-builder.url = "github:logos-co/logos-module-builder";
+    # Wallez core (optional dependency of osm_app; see app/metadata.json).
+    # The input name must match the metadata name exactly: the builder
+    # resolves the dependency contract from flakeInputs.<name>.
+    e_wallet_core = {
+      url = "github:evice-labs/e-wallet-core/v0.4.4";
+      inputs.logos-module-builder.follows = "logos-module-builder";
+    };
     nixpkgs.follows = "logos-module-builder/nixpkgs";
     # The SDK module this app depends on (see metadata.json "dependencies").
     # The default branch, which carries the v0.3 port. Pin this to a tag

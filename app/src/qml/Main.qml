@@ -130,9 +130,65 @@ Item {
             return "Connected: " + root.shortAddress(wallet.activeAddress)
         if (wallet.isConnecting)
             return "Connecting to Wallez..."
+        if (root.wallezState === "unavailable")
+            return "Wallez not installed. Use the built-in app wallet, or install Wallez from Package Manager (How to install, above)."
+        if (root.wallezState === "checking")
+            return "Checking for Wallez... The built-in app wallet works either way."
         if (wallet.lastError && wallet.lastError.length)
             return root.plainWalletError(wallet.lastError)
-        return "Not connected. Connect Wallez (needs the Wallez app installed and unlocked), or use the built-in app wallet - no install needed."
+        return "Not connected. Connect Wallez (needs the Wallez app unlocked), or use the built-in app wallet - no install needed."
+    }
+
+    // Is the Wallez core module (e_wallet_core) there at all? It is an
+    // optional dependency: on Windows and Linux ARM64 it is not
+    // published, and on Linux/macOS it may simply not be installed.
+    // Until the probe answers, the header must not show an active
+    // Connect Wallez -- the app wallet is primary, and Connect only
+    // lights up once the module has answered. "checking" |
+    // "available" | "unavailable".
+    property string wallezState: "checking"
+    property int wallezProbeSeq: 0
+    readonly property bool wallezAvailable:
+        root.wallezState === "available" || wallet.isConnected || wallet.isConnecting
+
+    function probeWallez() {
+        if (wallet.isConnected || wallet.isConnecting) {
+            root.wallezState = "available"
+            return
+        }
+        if (typeof logos === "undefined"
+                || (typeof logos.callModuleAsync !== "function"
+                    && typeof logos.callModule !== "function")) {
+            root.wallezState = "unavailable"
+            return
+        }
+        const seq = ++root.wallezProbeSeq
+        // A re-probe from unavailable keeps the unavailable label: the
+        // header must not blink back to Checking every cycle.
+        if (root.wallezState !== "available" && root.wallezState !== "unavailable")
+            root.wallezState = "checking"
+        wallezProbeTimeout.restart()
+        const answer = function(raw) {
+            if (seq !== root.wallezProbeSeq) return
+            const state = Journey.wallezAvailability(raw)
+            if (state !== "unknown") {
+                root.wallezState = state
+                wallezProbeTimeout.stop()
+            }
+        }
+        try {
+            // Async first: a synchronous call to an absent module can
+            // block the UI thread for the host's full reply window.
+            if (typeof logos.callModuleAsync === "function")
+                logos.callModuleAsync("e_wallet_core", "isInitialized", [], answer)
+            else
+                answer(logos.callModule("e_wallet_core", "isInitialized", []))
+        } catch (e) {
+            if (seq === root.wallezProbeSeq) {
+                root.wallezState = "unavailable"
+                wallezProbeTimeout.stop()
+            }
+        }
     }
 
     function shortAddress(addr) {
@@ -228,7 +284,7 @@ Item {
     function startAnchoring(regions) {
         if (!regions || regions.length === 0 || root.anchorCurrent) return
         if (Journey.anchorPath(root.walletConnected, registrar.text.trim()) === "needs-registrar") {
-            root.setStatus("Connect Wallez or set a registrar account first, then anchor.")
+            root.setStatus("Connect Wallez, use the app wallet, or set a registrar account first, then anchor.")
             return
         }
         root.anchorQueue = Journey.chunkRegions(regions, 24)
@@ -382,6 +438,35 @@ Item {
     // side polls the cheap `job_status` op (milliseconds, always delivers).
     // jobPolls maps job_id -> {taskId, host} while a poll is outstanding.
     property var jobPolls: ({})
+    // True while a wallet-mutating job runs (generate / import / finish
+    // setup / anchor signing). The core refuses a second one; the popup
+    // disables its buttons and shows progress while this is set, so a
+    // click always gets feedback instead of silence.
+    property bool walletBusy: false
+    property string walletBusyText: ""
+    // The job whose mnemonic is on screen, and the job whose mnemonic
+    // the user already closed the popup on. A still-syncing create
+    // keeps publishing its partial result; without this, reopening
+    // the popup would resurrect a mnemonic cleared on close.
+    property string walletMnemonicJobId: ""
+    property string walletMnemonicDismissedJobId: ""
+    function setWalletBusy(text) {
+        root.walletBusy = true
+        root.walletBusyText = text
+    }
+    function clearWalletBusy() {
+        root.walletBusy = false
+        root.walletBusyText = ""
+    }
+    // Fill + persist the registrar from the app wallet account (finish
+    // setup and Save + use this wallet). A live Wallez connection wins.
+    function fillRegistrarFromAppWallet(hex, persist) {
+        const h = String(hex || "").trim()
+        if (!/^[0-9a-fA-F]{64}$/.test(h) || root.walletConnected) return
+        registrar.text = h
+        registrar.showSaved()
+        if (persist) root.saveConnectFields()
+    }
     // True while any long job (host / fetch) is running. Long ops are
     // one-at-a-time by design: the host loop serializes regions, and a
     // second concurrent host/fetch is always an accidental double-fire
@@ -629,6 +714,7 @@ Item {
         // Boot: NO user config — load what's saved; the open result seeds
         // the Connect fields from the state file.
         root.call("open", root.openArgs(false))
+        root.probeWallez()
     }
 
     function call(op, args, tag) {
@@ -636,7 +722,9 @@ Item {
         root.pendingOp = tag || op
         const a = args || {}
         // Every fired op becomes a task the panel tracks to completion.
-        root.addTask(op, root.taskLabel(op, a), a)
+        // A recovery phrase is never kept in the task record.
+        root.addTask(op, root.taskLabel(op, a),
+                     op === "wallet_import" ? {} : a)
         root.bk.invokeOp(op, JSON.stringify(a))
     }
 
@@ -712,7 +800,20 @@ Item {
                 const n = root.regionList.length > 0 ? root.regionList.length : root.regionsTotal
                 return "sizes (" + n + " regions)"
             }
-            default: return op
+            case "wallet_create": return "generate app wallet"
+            case "wallet_import": return "import app wallet"
+            case "wallet_status": return "check app wallet"
+            case "wallet_ensure_primary": return "finish wallet setup"
+            case "sign_tx": return "anchor with app wallet"
+            case "storage_status": return "check storage"
+            case "probe_storage": return "probe storage"
+            case "faucet_claim": return "claim faucet top-up"
+            case "faucet_status": return "check faucet"
+            case "open": return "open app"
+            case "discover": return "check regions"
+            case "regions": return "list regions"
+            case "catalog": return "load catalog"
+            default: return "working"
         }
     }
 
@@ -803,14 +904,21 @@ Item {
                      + (res.error ? " · " + res.error : "")
             }
             case "wallet_create":
-                return res.created ? "wallet created · account " + String(res.account_id_hex || "").substring(0, 10) + "…"
-                                   : "wallet create failed · " + (res.error || "")
             case "wallet_import":
-                return res.imported ? "wallet imported · account " + String(res.account_id_hex || "").substring(0, 10) + "…"
-                                     : "wallet import failed · " + (res.error || "")
+            case "wallet_ensure_primary": {
+                const verb = op === "wallet_create" ? "wallet created"
+                           : op === "wallet_import" ? "wallet imported"
+                           : "wallet setup finished"
+                const sync = res.sync === "failed" ? " · sync pending, anchoring will retry"
+                           : res.sync === "pending" ? " · sync pending" : ""
+                return res.account_id_hex
+                    ? verb + " · account " + String(res.account_id_hex).substring(0, 10) + "…" + sync
+                    : verb + sync
+            }
             case "wallet_status":
-                return res.present ? "wallet present · account " + String(res.account_id_hex || "").substring(0, 10) + "…"
-                                    : "no wallet found"
+                if (!res.present) return "no app wallet yet"
+                if (res.needs_primary) return "app wallet found · setup not finished"
+                return "app wallet · account " + String(res.account_id_hex || "").substring(0, 10) + "…"
             case "lookup_bulk": {
                 const reg = res.registered_count !== undefined ? res.registered_count : "?"
                 const total = res.count !== undefined ? res.count : "?"
@@ -939,6 +1047,7 @@ Item {
         root.jobStatusInFlight = false
         root.jobStatusPollDeadline = 0
         root.jobStatusMisses = 0
+        root.clearWalletBusy()
     }
 
     function runningTaskFor(coreOp) {
@@ -954,6 +1063,57 @@ Item {
         return null
     }
 
+    // A wallet job result (early partial or final) into the popup. The
+    // account and mnemonic are saved on disk before the testnet sync,
+    // so the partial result already shows them; the final result only
+    // settles the sync line. A closed popup is never repopulated with
+    // a mnemonic it cleared on close.
+    function applyWalletResult(op, res, isPartial, jobId) {
+        if (!res) return
+        if (op === "wallet_ensure_primary" && res.account_id_hex)
+            root.fillRegistrarFromAppWallet(res.account_id_hex, !isPartial)
+        if (!walletPopup.opened) return
+        walletPopup.stage = "done"
+        if (res.account_id_hex) {
+            walletPopup.accountHex = res.account_id_hex
+            walletPopup.accountB58 = res.account_id_b58 || ""
+            walletPopup.needsPrimary = false
+        }
+        if (res.mnemonic && jobId !== root.walletMnemonicDismissedJobId
+                && res.mnemonic !== walletPopup.mnemonic) {
+            root.walletMnemonicJobId = jobId || ""
+            walletPopup.mnemonic = res.mnemonic
+            walletPopup.mnemonicSaved = false
+            walletPopup.copiedMsg = ""
+        }
+        walletPopup.backupMsg = res.backup_dir
+            ? "Your previous wallet was backed up to " + res.backup_dir + "."
+            : walletPopup.backupMsg
+        if (res.sync === "synced") {
+            walletPopup.syncMsg = "Synced with the testnet"
+                + (res.last_synced_block !== undefined && res.last_synced_block !== null
+                   ? " to block " + res.last_synced_block : "") + "."
+            walletPopup.balance = ""
+        } else if (res.sync === "failed") {
+            walletPopup.syncMsg = "Sync with the testnet did not finish. Your wallet and account are saved on this device; anchoring will sync again."
+        } else if (res.account_id_hex) {
+            walletPopup.syncMsg = "Saved on this device. Syncing with the testnet - you can save the recovery phrase now."
+        } else {
+            walletPopup.syncMsg = "Saved on this device. Finishing account setup..."
+        }
+        if (op === "wallet_create") {
+            walletPopup.resultMsg = res.account_id_hex
+                ? "Wallet created. Its account starts empty: claim a faucet top-up from the header before your first registration."
+                : "Wallet saved on this device. Save the recovery phrase now while setup finishes."
+        } else if (op === "wallet_import") {
+            walletPopup.resultMsg = res.account_id_hex
+                ? "Wallet imported. If its balance is low, claim a faucet top-up from the header before anchoring."
+                : "Wallet saved on this device. Finishing account setup..."
+        } else if (op === "wallet_ensure_primary") {
+            walletPopup.resultMsg = "Wallet setup finished. This account is now your registrar."
+        }
+    }
+
     // A job_status result: resolve the attached task when the job finished;
     // host jobs also advance the sequential loop. While running, the reply
     // can carry live byte progress (host download/store, fetch) — surface it
@@ -967,7 +1127,14 @@ Item {
         const j = r.result
         const entry = root.jobPolls[j.id]
         if (!entry) return
-        if (j.state === "running") {
+        if (j.state === "running" || j.state === "cancelling") {
+            // Wallet jobs publish the saved account (and mnemonic)
+            // before the sync; show them now, not after minutes of
+            // syncing that may still fail.
+            if (j.partial_result
+                    && (j.op === "wallet_create" || j.op === "wallet_import"
+                        || j.op === "wallet_ensure_primary"))
+                root.applyWalletResult(j.op, j.partial_result, true, j.id)
             // Live progress tick: update the row's summary (state stays
             // "running" so the elapsed timer keeps going).
             if (j.progress) {
@@ -988,6 +1155,9 @@ Item {
                 summary: root.taskSummary(j.op, { ok: true, result: j.result }, task)
             })
             if (entry.host) root.onHostJobDone(j.result || {})
+        } else if (j.state === "cancelled") {
+            if (task) root.updateTask(task.id, { state: "error", summary: "cancelled" })
+            if (entry.host) root.onHostJobError("cancelled")
         } else {
             if (task) root.updateTask(task.id, { state: "error", summary: root.plainError(j.error) })
             if (entry.host) root.onHostJobError(j.error || "fetch failed")
@@ -1000,24 +1170,23 @@ Item {
             else
                 root.finishAnchor(false, root.plainError(j.error))
         }
-        // A finished wallet job resolves the setup popup: done stage shows
-        // the account details; an error shows the failure message.
-        if (j.op === "wallet_create" || j.op === "wallet_import") {
-            walletPopup.stage = "done"
-            if (j.state === "done" && j.result) {
-                walletPopup.accountHex = j.result.account_id_hex || ""
-                walletPopup.accountB58 = j.result.account_id_b58 || ""
-                walletPopup.mnemonic = j.result.mnemonic || ""
-                walletPopup.balance = ""
-                walletPopup.resultMsg = j.result.created
-                    ? "Wallet created. Fund it with: cargo run -p osm-integration-tests --example fund_wallet"
-                    : "Wallet imported from mnemonic."
-            } else {
-                walletPopup.accountHex = ""
-                walletPopup.accountB58 = ""
-                walletPopup.mnemonic = ""
-                walletPopup.balance = ""
-                walletPopup.resultMsg = j.error || "wallet job failed"
+        // A finished wallet job resolves the setup popup: done stage
+        // shows the account details; an error shows the failure with
+        // its next step, in the popup. The mnemonic is never cleared
+        // by a failure after it was shown.
+        if (j.op === "wallet_create" || j.op === "wallet_import"
+                || j.op === "wallet_ensure_primary" || j.op === "sign_tx") {
+            root.clearWalletBusy()
+            if (j.op !== "sign_tx") {
+                if (j.state === "done" && j.result) {
+                    root.applyWalletResult(j.op, j.result, false, j.id)
+                } else if (walletPopup.opened) {
+                    walletPopup.stage = "done"
+                    walletPopup.syncMsg = ""
+                    if (j.op === "wallet_ensure_primary")
+                        walletPopup.needsPrimary = true
+                    walletPopup.resultMsg = root.plainError(j.error)
+                }
             }
         }
     }
@@ -1063,8 +1232,14 @@ Item {
     // the incidental UI the dropped results would have reset.
     function clearTasks() {
         // Stop the CLIENT side: drop the host loop, job polling, and every
-        // visible task row...
-        root.jobPolls = ({})
+        // visible task row... Wallet jobs keep their poll: clearing the
+        // panel must not lose a created wallet's mnemonic or strand
+        // the busy state (the core likewise keeps running wallet jobs).
+        const keptPolls = {}
+        for (const id in root.jobPolls)
+            if (root.jobPolls[id] && root.jobPolls[id].wallet)
+                keptPolls[id] = root.jobPolls[id]
+        root.jobPolls = keptPolls
         root.jobStatusInFlight = false
         root.jobStatusPollDeadline = 0
         root.jobStatusMisses = 0
@@ -1077,11 +1252,11 @@ Item {
         root.tasks = []
         if (root.sizesLoading) root.sizesLoading = false
         if (root.discoverState === "pending") root.discoverState = "ok"
-        // ...and stop the SERVER side too: clear_jobs drops every running
-        // job from the core's registry, so a cleared fetch/host actually
-        // stops being tracked (its result is discarded when the orphaned
-        // worker finishes) and a new identical action can start right
-        // away instead of hitting the "already running" refusal.
+        // ...and stop the SERVER side too: clear_jobs cancels every
+        // running job for real (cooperative cancel flag polled by the
+        // download/store streams, checked before import). The worker
+        // unwinds to "cancelled", partial files are cleaned up, and
+        // the long-job slot frees once it has actually stopped.
         // Direct invokeOp, not call(): bookkeeping, not a tracked task.
         if (root.bk) root.bk.invokeOp("clear_jobs", JSON.stringify({}))
     }
@@ -1226,14 +1401,15 @@ Item {
             // Embedded-wallet fallback job: attach the poll so the
             // anchoring queue advances when signing finishes.
             if (r.ok && r.result && r.result.job_id) {
+                root.setWalletBusy("Anchoring with the app wallet...")
                 const t = root.runningTaskFor("sign_tx")
-                if (t) {
-                    const next = Object.assign({}, root.jobPolls)
-                    next[r.result.job_id] = { taskId: t.id, host: false }
-                    root.jobPolls = next
-                }
-            } else if (root.anchorCurrent && root.anchorCurrent.stage === "signing") {
-                root.finishAnchor(false, root.plainError(r.error))
+                const next = Object.assign({}, root.jobPolls)
+                next[r.result.job_id] = { taskId: t ? t.id : -1, host: false, wallet: true }
+                root.jobPolls = next
+            } else {
+                root.clearWalletBusy()
+                if (root.anchorCurrent && root.anchorCurrent.stage === "signing")
+                    root.finishAnchor(false, root.plainError(r.error))
             }
         } else if (op === "regions" || op === "regions-list") {
             if (r.ok && r.result && r.result.regions) {
@@ -1374,39 +1550,79 @@ Item {
                 root.discoverError = r.error || "discover failed"
             }
             if (r.ok) root.call("regions", {}, "regions-list")
-        } else if (op === "wallet_create" || op === "wallet_import") {
-            // Job dispatch ack: attach the poll so the wallet work (minutes
-            // against the flaky testnet) resolves as its own task; the popup
-            // updates from onJobStatus when the job finishes.
+        } else if (op === "wallet_create" || op === "wallet_import"
+                   || op === "wallet_ensure_primary") {
+            // Job dispatch ack: attach the poll so the wallet work
+            // resolves as its own task; the popup shows progress in
+            // place and updates from the partial + final results.
             if (r.ok && r.result && r.result.job_id) {
+                const busyText = op === "wallet_create"
+                    ? "Generating wallet. Your recovery phrase appears here as soon as the wallet is saved; syncing with the testnet can take a couple of minutes..."
+                    : op === "wallet_import"
+                    ? "Importing wallet. The previous wallet is backed up first; syncing with the testnet can take a couple of minutes..."
+                    : "Finishing wallet setup. Creating the primary account, then syncing with the testnet..."
+                root.setWalletBusy(busyText)
                 const t = root.runningTaskFor(op)
-                if (t) {
-                    const next = Object.assign({}, root.jobPolls)
-                    next[r.result.job_id] = { taskId: t.id, host: false }
-                    root.jobPolls = next
-                    walletPopup.resultMsg = op === "wallet_create"
-                        ? "Generating wallet (syncs against the testnet - can take a couple of minutes)..."
-                        : "Importing wallet (syncing)..."
-                }
+                const next = Object.assign({}, root.jobPolls)
+                next[r.result.job_id] = { taskId: t ? t.id : -1, host: false, wallet: true }
+                root.jobPolls = next
+                if (walletPopup.opened) walletPopup.resultMsg = busyText
             } else {
-                walletPopup.stage = "done"
+                root.clearWalletBusy()
+                if (walletPopup.opened) {
+                    walletPopup.stage = "done"
+                    walletPopup.syncMsg = ""
+                    walletPopup.resultMsg = root.plainError(r.error)
+                }
+            }
+        } else if (op === "wallet_status") {
+            walletPopup.statusChecking = false
+            if (!walletPopup.opened) {
+                // Closed before the answer landed: populate nothing.
+            } else if (r.ok && r.result && r.result.present
+                       && r.result.needs_primary) {
+                walletPopup.stage = "finish"
+                walletPopup.needsPrimary = true
+                walletPopup.accounts = r.result.accounts || []
                 walletPopup.accountHex = ""
                 walletPopup.accountB58 = ""
                 walletPopup.mnemonic = ""
-                walletPopup.balance = ""
-                walletPopup.resultMsg = r.error || "wallet op failed"
-            }
-        } else if (op === "wallet_status") {
-            if (r.ok && r.result && r.result.present) {
-                walletPopup.stage = "done"
-                walletPopup.accountHex = r.result.account_id_hex || ""
-                walletPopup.accountB58 = r.result.account_id_b58 || ""
-                walletPopup.mnemonic = ""
                 walletPopup.balance = r.result.last_synced_block !== undefined
                              ? "synced to block " + r.result.last_synced_block : ""
-                walletPopup.resultMsg = "Wallet already set up."
+                walletPopup.resultMsg = "Your app wallet exists, but setup is not finished yet."
+            } else if (r.ok && r.result && r.result.present) {
+                walletPopup.stage = "done"
+                walletPopup.needsPrimary = false
+                walletPopup.accounts = r.result.accounts || []
+                walletPopup.accountHex = r.result.account_id_hex || ""
+                walletPopup.accountB58 = r.result.account_id_b58 || ""
+                if (!root.walletBusy) walletPopup.mnemonic = ""
+                walletPopup.balance = r.result.last_synced_block !== undefined
+                             ? "synced to block " + r.result.last_synced_block : ""
+                walletPopup.syncMsg = root.walletBusy
+                    ? "Syncing with the testnet - this account is already saved on this device." : ""
+                walletPopup.resultMsg = "Wallet already set up. This is your app wallet account."
+            } else if (r.ok && r.result) {
+                // No wallet yet: intro, unless the user already moved
+                // on to generate/import while the check was running.
+                walletPopup.needsPrimary = false
+                walletPopup.accounts = []
+                if (walletPopup.stage === "done" || walletPopup.stage === "finish"
+                        || walletPopup.stage === "intro") {
+                    walletPopup.stage = "intro"
+                    walletPopup.resultMsg = "No app wallet on this device yet. Generate a new one or import a recovery phrase."
+                }
+            } else {
+                // The wallet files could not be opened: say so in the
+                // popup, with the next step, never a silent intro.
+                walletPopup.stage = "done"
+                walletPopup.needsPrimary = false
+                walletPopup.accountHex = ""
+                walletPopup.accountB58 = ""
+                walletPopup.balance = ""
+                walletPopup.syncMsg = ""
+                walletPopup.resultMsg = root.plainError(r.error)
             }
-            // present=false or an error: stay at the intro (Generate/Import)
         }
         // The 1 Hz job_status polls are bookkeeping, not results — keep
         // them out of the output consoles. Likewise the deterministic
@@ -1414,8 +1630,10 @@ Item {
         // outcome is already shown as a human status line in the task row,
         // so dumping the raw JSON would just repeat it less readably.
         // Failed ops always dump, so the error is visible in full.
-        const tailored = (op === "fetch" || op === "import" || op === "update" || op === "probe_storage" || op === "storage_status" || op === "faucet_claim" || op === "faucet_status" || op === "register" || op === "register_bulk" || op === "sign_tx" || op === "wallet_create" || op === "wallet_import" || op === "wallet_status")
-        if (op !== "job_status" && !(r.ok && tailored)) {
+        const tailored = (op === "fetch" || op === "import" || op === "update" || op === "probe_storage" || op === "storage_status" || op === "faucet_claim" || op === "faucet_status" || op === "register" || op === "register_bulk" || op === "sign_tx" || op === "wallet_create" || op === "wallet_import" || op === "wallet_status" || op === "wallet_ensure_primary")
+        const walletOp = (op === "wallet_create" || op === "wallet_import"
+                          || op === "wallet_status" || op === "wallet_ensure_primary")
+        if (op !== "job_status" && !walletOp && !(r.ok && tailored)) {
             if (root.currentTab === 0)      out.outputText  = consoleText
             else if (root.currentTab === 1) outR.outputText = consoleText
             else                            out2.outputText = consoleText
@@ -2410,24 +2628,34 @@ Item {
         }
     }
 
-    // The wallet setup popup: generate a fresh LEZ wallet or import one from
-    // a recovery phrase. A wallet is what holds the account that signs region
-    // registrations on-chain — the app never holds keys directly; this creates
-    // or restores a wallet on disk at ~/.logos-osm/wallet/, surfaces the
-    // account details (hex + base58 + balance) + mnemonic (write it down).
+    // The wallet setup popup: generate a fresh app wallet, import one
+    // from a recovery phrase, or finish setup on a wallet that exists
+    // without a primary account. The app wallet holds its keys in a
+    // wallet file on this device (~/.logos-osm/wallet/) and signs
+    // registrations itself; Wallez is the separate approval-based
+    // wallet. Every state lands somewhere useful: status errors render
+    // here with their next step, and Show my wallet never dead-ends.
     component WalletPopup: Popup {
         id: wp
         readonly property var t: root   // design tokens + app state
-        // "intro" | "generate" | "import" | "done"
+        // "intro" | "generate" | "import" | "finish" | "done"
         property string stage: "intro"
         property string resultMsg: ""
+        property string syncMsg: ""
+        property string backupMsg: ""
+        property string copiedMsg: ""
         property string accountHex: ""
         property string accountB58: ""
         property string balance: ""
         property string mnemonic: ""
+        property bool mnemonicSaved: false
+        property bool importConfirm: false
+        property bool needsPrimary: false
+        property var accounts: []
+        property bool statusChecking: false
         anchors.centerIn: parent
-        width: Math.min(520, Math.max(320, wp.t.width - 64))
-        height: Math.min(520, Math.max(360, wp.t.height - 64))
+        width: Math.min(560, Math.max(320, wp.t.width - 64))
+        height: Math.min(660, Math.max(420, wp.t.height - 64))
         padding: wp.t.sp5
         modal: true
         focus: true
@@ -2445,33 +2673,135 @@ Item {
             border.width: 1
             radius: wp.t.rLg
         }
-        onOpened: {
-            wp.stage = "intro"; wp.resultMsg = ""
-            wp.accountHex = ""; wp.accountB58 = ""; wp.balance = ""; wp.mnemonic = ""
-            // An existing wallet shows its account details immediately
-            // (fast file read, no sync); no wallet -> the intro.
+        function clearSecrets() {
+            wp.mnemonic = ""
+            wp.mnemonicSaved = false
+            wp.copiedMsg = ""
+            wp.importConfirm = false
+            importMnemonic.text = ""
+        }
+        function showMyWallet() {
+            wp.statusChecking = true
+            wp.resultMsg = "Checking your app wallet..."
             wp.t.call("wallet_status", {})
+        }
+        function startGenerate() {
+            if (wp.t.walletBusy) return
+            wp.t.setWalletBusy("Generating wallet. Your recovery phrase appears here as soon as the wallet is saved; syncing with the testnet can take a couple of minutes...")
+            wp.resultMsg = wp.t.walletBusyText
+            wp.t.call("wallet_create", {})
+        }
+        function startImport() {
+            if (wp.t.walletBusy || !wp.importConfirm) return
+            const phrase = importMnemonic.text.trim()
+            if (!phrase.length) return
+            wp.t.setWalletBusy("Importing wallet. The previous wallet is backed up first; syncing with the testnet can take a couple of minutes...")
+            wp.resultMsg = wp.t.walletBusyText
+            wp.t.call("wallet_import", { "mnemonic": phrase })
+            importMnemonic.text = ""
+            wp.importConfirm = false
+        }
+        function startFinish() {
+            if (wp.t.walletBusy) return
+            wp.t.setWalletBusy("Finishing wallet setup. Creating the primary account, then syncing with the testnet...")
+            wp.resultMsg = wp.t.walletBusyText
+            wp.t.call("wallet_ensure_primary", {})
+        }
+        onOpened: {
+            wp.stage = "intro"; wp.resultMsg = ""; wp.syncMsg = ""
+            wp.backupMsg = ""; wp.accountHex = ""; wp.accountB58 = ""
+            wp.balance = ""; wp.needsPrimary = false; wp.accounts = []
+            wp.clearSecrets()
+            // An existing wallet shows its account (or the finish-setup
+            // state) immediately; no wallet -> the intro. Opening the
+            // sealed wallet takes a moment, so show the check running.
+            wp.showMyWallet()
+        }
+        onClosed: {
+            // The mnemonic and any typed phrase live only while the
+            // popup is open, and a still-running create job must not
+            // put the mnemonic back when the popup reopens.
+            if (wp.mnemonic.length)
+                wp.t.walletMnemonicDismissedJobId = wp.t.walletMnemonicJobId
+            wp.clearSecrets()
+            wp.stage = "intro"
+            wp.resultMsg = ""; wp.syncMsg = ""; wp.backupMsg = ""
+            wp.accountHex = ""; wp.accountB58 = ""; wp.balance = ""
+            wp.needsPrimary = false; wp.accounts = []
+            wp.statusChecking = false
         }
         ColumnLayout {
             anchors.fill: parent
             spacing: 12
             Text {
                 Layout.fillWidth: true
-                text: "Set up a LEZ wallet"
+                text: wp.stage === "finish" ? "Finish wallet setup" : "Set up a LEZ wallet"
                 font.family: wp.t.fSerif
                 font.pixelSize: 18
                 color: wp.t.cInk
             }
+            // The convenience-wallet warning is always visible, in
+            // every stage, until a real user password exists.
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: warnText.implicitHeight + 16
+                radius: wp.t.rMd
+                color: Qt.rgba(0.788, 0.635, 0.247, 0.10)
+                border.width: 1
+                border.color: Qt.rgba(0.788, 0.635, 0.247, 0.45)
+                Text {
+                    id: warnText
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    text: "Testnet convenience wallet: it has no password you choose yet, so anyone who can read this device's files could use it. Do not put anything of real value in it. A real password is planned."
+                    font.family: wp.t.fSans
+                    font.pixelSize: 11
+                    color: wp.t.cWarn
+                    wrapMode: Text.Wrap
+                    lineHeight: 1.35
+                    lineHeightMode: Text.ProportionalHeight
+                }
+            }
+            // Progress: a click always gets feedback, in place.
+            RowLayout {
+                Layout.fillWidth: true
+                visible: wp.t.walletBusy || wp.statusChecking
+                spacing: 10
+                BusyIndicator {
+                    running: wp.t.walletBusy || wp.statusChecking
+                    implicitWidth: 20
+                    implicitHeight: 20
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: wp.t.walletBusy ? wp.t.walletBusyText
+                                           : "Checking your app wallet..."
+                    font.family: wp.t.fSans
+                    font.pixelSize: 12
+                    color: wp.t.cMuted
+                    wrapMode: Text.Wrap
+                }
+            }
             Text {
                 Layout.fillWidth: true
                 visible: wp.stage === "intro"
-                text: "A LEZ wallet holds the account that signs your region registrations on-chain. Without one, the app can build registration transactions but can't submit them. You can either generate a fresh wallet here, or import one from a recovery phrase. The wallet is stored at ~/.logos-osm/wallet/."
+                text: "A LEZ wallet holds the account that signs your region registrations on-chain. Without one, the app can build registration transactions but can't submit them. Generate a fresh app wallet here, or import one from a recovery phrase. The app wallet is stored at ~/.logos-osm/wallet/ and signs itself, with no approval step. Connect Wallez instead if you want approvals in your wallet app."
                 font.family: wp.t.fSans
                 font.pixelSize: 12
                 color: wp.t.cMuted
                 wrapMode: Text.Wrap
                 lineHeight: 1.4
                 lineHeightMode: Text.ProportionalHeight
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: wp.stage === "intro" && wp.resultMsg.length > 0
+                         && !wp.statusChecking && !wp.t.walletBusy
+                text: wp.resultMsg
+                font.family: wp.t.fSans
+                font.pixelSize: 12
+                color: wp.t.cTan
+                wrapMode: Text.Wrap
             }
             // ---- intro buttons ----
             RowLayout {
@@ -2480,13 +2810,15 @@ Item {
                 spacing: 10
                 PButton {
                     text: "Generate new"
-                    tip: "Creates a fresh wallet: a new keypair, a funded 'primary' account on the LEZ testnet, and a recovery mnemonic you must save."
-                    onClicked: wp.stage = "generate"
+                    tip: "Creates a fresh app wallet: a new keypair, a primary account on the LEZ testnet (it starts empty; claim a faucet top-up after), and a recovery mnemonic you must save."
+                    enabled: !wp.t.walletBusy && !wp.statusChecking
+                    onClicked: { wp.resultMsg = ""; wp.stage = "generate" }
                 }
                 PButton {
                     text: "Import from phrase"
-                    tip: "Restores a wallet from an existing 12/24-word recovery mnemonic. Wipes any wallet at the configured dir first."
-                    onClicked: wp.stage = "import"
+                    tip: "Restores an app wallet from an existing 12/24-word recovery mnemonic. The current wallet is moved to a timestamped backup first, never deleted."
+                    enabled: !wp.t.walletBusy && !wp.statusChecking
+                    onClicked: { wp.resultMsg = ""; wp.stage = "import" }
                 }
                 Item { Layout.fillWidth: true }
                 GButton {
@@ -2501,17 +2833,23 @@ Item {
                 spacing: 8
                 Text {
                     Layout.fillWidth: true
-                    text: "A new wallet + a 'primary' account will be created on the LEZ testnet. You'll get a recovery mnemonic — write it down; it's the only way to recover the keys if the wallet file is lost."
+                    text: "A new app wallet and its primary account will be created. The account starts empty: claim a faucet top-up from the header before your first registration. You'll get a recovery mnemonic here as soon as the wallet is saved - write it down; it's the only way to recover the keys if the wallet file is lost."
                     font.family: wp.t.fSans
                     font.pixelSize: 12
                     color: wp.t.cMuted
                     wrapMode: Text.Wrap
                 }
-                PButton {
-                    text: "Generate"
-                    onClicked: {
-                        wp.resultMsg = "Generating wallet..."
-                        wp.t.call("wallet_create", {})
+                RowLayout {
+                    spacing: 10
+                    PButton {
+                        text: wp.t.walletBusy ? "Generating..." : "Generate"
+                        enabled: !wp.t.walletBusy
+                        onClicked: wp.startGenerate()
+                    }
+                    GButton {
+                        text: "Back"
+                        enabled: !wp.t.walletBusy
+                        onClicked: { wp.resultMsg = ""; wp.stage = "intro" }
                     }
                 }
             }
@@ -2528,9 +2866,18 @@ Item {
                     color: wp.t.cMuted
                     wrapMode: Text.Wrap
                 }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Importing replaces the current app wallet on this device. The current wallet folder is moved to a timestamped backup first, not deleted. You will need its recovery phrase to use it again."
+                    font.family: wp.t.fSans
+                    font.pixelSize: 12
+                    color: wp.t.cWarn
+                    wrapMode: Text.Wrap
+                }
                 TextField {
                     id: importMnemonic
                     Layout.fillWidth: true
+                    enabled: !wp.t.walletBusy
                     font.family: wp.t.fMono
                     font.pixelSize: 11
                     color: wp.t.cTan
@@ -2538,12 +2885,110 @@ Item {
                     wrapMode: Text.WordWrap
                     background: Rectangle { color: wp.t.cCard; border.color: wp.t.cHair; border.width: 1; radius: 4 }
                 }
-                PButton {
-                    text: "Import"
-                    enabled: importMnemonic.text.trim().length > 0
-                    onClicked: {
-                        wp.resultMsg = "Importing wallet..."
-                        wp.t.call("wallet_import", { "mnemonic": importMnemonic.text.trim() })
+                CheckBox {
+                    id: importConfirmBox
+                    Layout.fillWidth: true
+                    checked: wp.importConfirm
+                    enabled: !wp.t.walletBusy
+                    onToggled: wp.importConfirm = checked
+                    contentItem: Text {
+                        text: "I understand importing replaces the current app wallet (it is backed up first)."
+                        font.family: wp.t.fSans
+                        font.pixelSize: 12
+                        color: wp.t.cMuted
+                        wrapMode: Text.Wrap
+                        leftPadding: importConfirmBox.indicator.width + 8
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    indicator: Rectangle {
+                        implicitWidth: 20
+                        implicitHeight: 20
+                        radius: 4
+                        color: importConfirmBox.checked ? wp.t.cAccent : "transparent"
+                        border.width: 1
+                        border.color: importConfirmBox.checked ? wp.t.cAccent : wp.t.cBorder
+                        Text {
+                            anchors.centerIn: parent
+                            visible: importConfirmBox.checked
+                            text: "\u2713"
+                            font.pixelSize: 13
+                            color: wp.t.cOnAccent
+                        }
+                    }
+                }
+                RowLayout {
+                    spacing: 10
+                    PButton {
+                        text: wp.t.walletBusy ? "Importing..." : "Import"
+                        enabled: !wp.t.walletBusy && wp.importConfirm
+                                 && importMnemonic.text.trim().length > 0
+                        onClicked: wp.startImport()
+                    }
+                    GButton {
+                        text: "Back"
+                        enabled: !wp.t.walletBusy
+                        onClicked: { wp.clearSecrets(); wp.resultMsg = ""; wp.stage = "intro" }
+                    }
+                }
+            }
+            // ---- finish setup (wallet exists, no primary yet) ----
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: wp.stage === "finish"
+                spacing: 8
+                Text {
+                    Layout.fillWidth: true
+                    text: wp.resultMsg
+                    font.family: wp.t.fSans
+                    font.pixelSize: 12
+                    color: wp.t.cTan
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "This wallet was saved on this device, but its primary account was never created, so it cannot be your registrar yet. Finish setup creates that account on the existing wallet; your recovery phrase does not change. The account then becomes your registrar."
+                    font.family: wp.t.fSans
+                    font.pixelSize: 12
+                    color: wp.t.cMuted
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: wp.accounts.length > 0
+                    text: "Accounts already in this wallet: "
+                          + wp.accounts.map(function(a) {
+                                const labels = (a.labels && a.labels.length)
+                                    ? a.labels.join(", ") + " " : ""
+                                return labels + String(a.account_id_hex || "").substring(0, 10) + "..."
+                            }).join(" · ")
+                    font.family: wp.t.fMono
+                    font.pixelSize: 11
+                    color: wp.t.cMuted
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: wp.balance.length > 0
+                    text: wp.balance
+                    font.family: wp.t.fMono
+                    font.pixelSize: 11
+                    color: wp.t.cMuted
+                }
+                RowLayout {
+                    spacing: 10
+                    PButton {
+                        text: wp.t.walletBusy ? "Finishing setup..." : "Create primary account"
+                        enabled: !wp.t.walletBusy
+                        onClicked: wp.startFinish()
+                    }
+                    SButton {
+                        text: "Show my wallet"
+                        enabled: !wp.statusChecking
+                        onClicked: wp.showMyWallet()
+                    }
+                    GButton {
+                        text: "Close"
+                        onClicked: wp.close()
                     }
                 }
             }
@@ -2557,7 +3002,26 @@ Item {
                     text: wp.resultMsg
                     font.family: wp.t.fSans
                     font.pixelSize: 12
-                    color: wp.accountHex.length > 0 ? wp.t.cGood : wp.t.cBrown
+                    color: wp.accountHex.length > 0 || wp.mnemonic.length > 0
+                           ? wp.t.cGood : wp.t.cBrown
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: wp.syncMsg.length > 0
+                    text: wp.syncMsg
+                    font.family: wp.t.fSans
+                    font.pixelSize: 12
+                    color: wp.t.cMuted
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: wp.backupMsg.length > 0
+                    text: wp.backupMsg
+                    font.family: wp.t.fMono
+                    font.pixelSize: 11
+                    color: wp.t.cMuted
                     wrapMode: Text.Wrap
                 }
                 Text {
@@ -2569,7 +3033,6 @@ Item {
                     font.letterSpacing: 1.2
                     color: wp.t.cMuted
                 }
-                // hex form — what the REGISTRAR field wants
                 Text {
                     Layout.fillWidth: true
                     visible: wp.accountHex.length > 0
@@ -2589,11 +3052,10 @@ Item {
                     text: wp.accountHex
                     background: Rectangle { radius: 4; color: Qt.rgba(0,0,0,0.25); border.width: 1; border.color: wp.t.cHair }
                 }
-                // base58 form — what LEZ wallets display
                 Text {
                     Layout.fillWidth: true
                     visible: wp.accountB58.length > 0
-                    text: "account id (base58 — what your wallet app shows)"
+                    text: "account id (base58 - what your wallet app shows)"
                     font.family: wp.t.fSans
                     font.pixelSize: 10
                     color: wp.t.cFaint
@@ -2609,34 +3071,89 @@ Item {
                     text: wp.accountB58
                     background: Rectangle { radius: 4; color: Qt.rgba(0,0,0,0.25); border.width: 1; border.color: wp.t.cHair }
                 }
-                // balance — what the account holds on the testnet
                 Text {
                     Layout.fillWidth: true
                     visible: wp.balance.length > 0
-                    text: "balance: " + wp.balance
+                    text: wp.balance
                     font.family: wp.t.fMono
                     font.pixelSize: 11
-                    color: wp.t.cGood
+                    color: wp.t.cMuted
                 }
                 Text {
                     Layout.fillWidth: true
                     visible: wp.mnemonic.length > 0
-                    text: "Recovery mnemonic (WRITE IT DOWN — this is the only time it's shown):"
+                    text: "Recovery mnemonic (WRITE IT DOWN - this is the only time it's shown):"
                     font.family: wp.t.fSans
                     font.pixelSize: 11
                     color: wp.t.cWarn
                     wrapMode: Text.Wrap
                 }
-                Text {
+                TextArea {
+                    id: mnemonicField
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 64
+                    visible: wp.mnemonic.length > 0
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextArea.Wrap
+                    font.family: wp.t.fMono
+                    font.pixelSize: 12
+                    color: wp.t.cTan
+                    text: wp.mnemonic
+                    background: Rectangle { radius: 4; color: Qt.rgba(0,0,0,0.25); border.width: 1; border.color: wp.t.cHair }
+                }
+                RowLayout {
                     Layout.fillWidth: true
                     visible: wp.mnemonic.length > 0
-                    text: wp.mnemonic
-                    font.family: wp.t.fMono
-                    font.pixelSize: 11
-                    color: wp.t.cBrown
-                    wrapMode: Text.WordWrap
-                    lineHeight: 1.5
-                    lineHeightMode: Text.ProportionalHeight
+                    spacing: 10
+                    SButton {
+                        text: "Copy mnemonic"
+                        onClicked: {
+                            mnemonicField.selectAll()
+                            mnemonicField.copy()
+                            mnemonicField.deselect()
+                            wp.copiedMsg = "Copied. Store it somewhere safe, then clear your clipboard."
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: wp.copiedMsg
+                        font.family: wp.t.fSans
+                        font.pixelSize: 11
+                        color: wp.t.cMuted
+                        wrapMode: Text.Wrap
+                    }
+                }
+                CheckBox {
+                    id: mnemonicSavedBox
+                    Layout.fillWidth: true
+                    visible: wp.mnemonic.length > 0
+                    checked: wp.mnemonicSaved
+                    onToggled: wp.mnemonicSaved = checked
+                    contentItem: Text {
+                        text: "I saved my recovery mnemonic somewhere safe."
+                        font.family: wp.t.fSans
+                        font.pixelSize: 12
+                        color: wp.t.cMuted
+                        wrapMode: Text.Wrap
+                        leftPadding: mnemonicSavedBox.indicator.width + 8
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    indicator: Rectangle {
+                        implicitWidth: 20
+                        implicitHeight: 20
+                        radius: 4
+                        color: mnemonicSavedBox.checked ? wp.t.cAccent : "transparent"
+                        border.width: 1
+                        border.color: mnemonicSavedBox.checked ? wp.t.cAccent : wp.t.cBorder
+                        Text {
+                            anchors.centerIn: parent
+                            visible: mnemonicSavedBox.checked
+                            text: "\u2713"
+                            font.pixelSize: 13
+                            color: wp.t.cOnAccent
+                        }
+                    }
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -2644,22 +3161,40 @@ Item {
                     PButton {
                         text: "Save + use this wallet"
                         visible: wp.accountHex.length > 0
+                        enabled: wp.mnemonic.length === 0 || wp.mnemonicSaved
                         onClicked: {
-                            registrar.text = wp.accountHex
-                            registrar.showSaved()
-                            // persist via the app's own Connect save flow
-                            // (re-fires open with every field, which writes
-                            // the state file)
-                            wp.t.saveConnectFields()
+                            wp.t.fillRegistrarFromAppWallet(wp.accountHex, true)
                             wp.close()
                         }
                     }
+                    PButton {
+                        text: wp.t.walletBusy ? "Finishing setup..." : "Finish wallet setup"
+                        visible: wp.needsPrimary
+                        enabled: !wp.t.walletBusy
+                        onClicked: wp.startFinish()
+                    }
                     SButton {
-                        // Shown on a failed generate/import: a wallet may
-                        // already exist — one click shows its details.
+                        // Always available after a failure or when no
+                        // account is showing: reads the wallet as it is
+                        // now, so it can never dead-end.
                         text: "Show my wallet"
-                        visible: wp.accountHex.length === 0
-                        onClicked: wp.t.call("wallet_status", {})
+                        visible: wp.accountHex.length === 0 || wp.needsPrimary
+                        enabled: !wp.statusChecking
+                        onClicked: wp.showMyWallet()
+                    }
+                    SButton {
+                        text: "Generate new"
+                        visible: wp.accountHex.length === 0 && !wp.needsPrimary
+                                 && wp.mnemonic.length === 0
+                        enabled: !wp.t.walletBusy
+                        onClicked: { wp.resultMsg = ""; wp.stage = "generate" }
+                    }
+                    SButton {
+                        text: "Import from phrase"
+                        visible: wp.accountHex.length === 0 && !wp.needsPrimary
+                                 && wp.mnemonic.length === 0
+                        enabled: !wp.t.walletBusy
+                        onClicked: { wp.resultMsg = ""; wp.stage = "import" }
                     }
                     GButton {
                         text: "Close"
@@ -2772,6 +3307,95 @@ Item {
         allowNftRead: false
         allowNftTransfer: false
         allowIdentity: false
+    }
+
+    // No probe answer inside the window: treat Wallez as absent. The
+    // re-probe keeps watching, so installing Wallez while this app is
+    // open lights Connect up without a restart.
+    Timer {
+        id: wallezProbeTimeout
+        interval: 5000
+        repeat: false
+        onTriggered: {
+            if (root.wallezState === "checking")
+                root.wallezState = "unavailable"
+        }
+    }
+    Timer {
+        interval: 20000
+        repeat: true
+        running: root.wallezState === "unavailable" && !root.walletConnected
+        onTriggered: root.probeWallez()
+    }
+
+    // Install guidance for the greyed-out Connect state.
+    Popup {
+        id: wallezInstallPopup
+        anchors.centerIn: parent
+        width: Math.min(520, Math.max(320, root.width - 64))
+        padding: root.sp5
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle {
+            color: root.cSurface
+            border.color: root.cBorder
+            border.width: 1
+            radius: root.rLg
+        }
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 12
+            Text {
+                Layout.fillWidth: true
+                text: "Wallez is not installed"
+                font.family: root.fSerif
+                font.pixelSize: 18
+                color: root.cInk
+            }
+            Text {
+                Layout.fillWidth: true
+                text: Journey.wallezInstallGuidance()
+                font.family: root.fSans
+                font.pixelSize: 12
+                color: root.cMuted
+                wrapMode: Text.Wrap
+                lineHeight: 1.4
+                lineHeightMode: Text.ProportionalHeight
+            }
+            Text {
+                Layout.fillWidth: true
+                text: "On Windows and Linux ARM64, Wallez is not published yet, so the built-in app wallet is the way to sign there. This app checks again every few seconds; once Wallez is installed and unlocked, Connect Wallez lights up on its own."
+                font.family: root.fSans
+                font.pixelSize: 12
+                color: root.cMuted
+                wrapMode: Text.Wrap
+                lineHeight: 1.4
+                lineHeightMode: Text.ProportionalHeight
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                PButton {
+                    text: "Use app wallet"
+                    tip: "No Wallez install needed: generate or import a wallet inside this app. It signs registrations itself."
+                    onClicked: {
+                        wallezInstallPopup.close()
+                        walletPopup.open()
+                    }
+                }
+                SButton {
+                    text: "Check again"
+                    tip: "Probe for the Wallez module again now."
+                    onClicked: root.probeWallez()
+                }
+                Item { Layout.fillWidth: true }
+                GButton {
+                    text: "Close"
+                    onClicked: wallezInstallPopup.close()
+                }
+            }
+        }
     }
 
     // =====================================================================
@@ -3148,15 +3772,40 @@ Item {
             // the kit Provider/ConnectModal flow and renders the
             // button in the app theme: PButton yellow when
             // disconnected, connected pill + teal-outline Disconnect.
+            // Wallez present: Connect is the yellow primary.
             PButton {
-                visible: !root.walletConnected
+                visible: !root.walletConnected && root.wallezAvailable
                 text: wallet.isConnecting ? "Connecting..." : "Connect Wallez"
                 tip: "Connect your Wallez account. It becomes the registrar, and registration approvals go to Wallez."
                 enabled: !wallet.isConnecting
                 onClicked: connectModal.open()
             }
+            // Wallez absent (or not yet proven present): greyed out and
+            // labelled as such, never an active Connect that can only
+            // fail. The guidance action sits next to it because a
+            // disabled button shows no tooltip.
+            PButton {
+                visible: !root.walletConnected && !root.wallezAvailable
+                text: root.wallezState === "checking" ? "Checking Wallez..." : "Wallez not installed"
+                tip: Journey.wallezInstallGuidance()
+                enabled: false
+            }
             SButton {
-                visible: !root.walletConnected
+                visible: !root.walletConnected && root.wallezState === "unavailable"
+                text: "How to install"
+                tip: "Where to get Wallez, and what to do on platforms it is not published for."
+                onClicked: wallezInstallPopup.open()
+            }
+            // The app wallet is primary exactly when Wallez is not
+            // there to connect to.
+            PButton {
+                visible: !root.walletConnected && !root.wallezAvailable
+                text: "Use app wallet"
+                tip: "No Wallez install needed: generate or import a wallet inside this app. It signs registrations itself."
+                onClicked: walletPopup.open()
+            }
+            SButton {
+                visible: !root.walletConnected && root.wallezAvailable
                 text: "Use app wallet"
                 tip: "No Wallez install needed: generate or import a wallet inside this app. It signs registrations itself. Connect Wallez instead if you want approvals in your wallet app."
                 onClicked: walletPopup.open()
@@ -3289,7 +3938,7 @@ Item {
                         numeral: "01"
                         heading: "Connect"
                         Hint {
-                            text: "Step 1 of 3: connect. Connect Wallez above and the registrar fills itself. Storage is found automatically: your local node when it answers, otherwise the public read-only node for downloads. Endpoints live in advanced settings."
+                            text: "Step 1 of 3: connect. Connect Wallez above, or use the built-in app wallet, and the registrar fills itself. Storage is found automatically: your local node when it answers, otherwise the public read-only node for downloads. Endpoints live in advanced settings."
                         }
                         Text {
                             Layout.fillWidth: true
@@ -3307,13 +3956,13 @@ Item {
                             rowSpacing: 12
                             FieldCell {
                                 label: "REGISTRAR (HEX, 32B)"
-                                info: "A registrar is the public ID of the account that files registrations - anyone can be one. The app never sees private keys: it builds the transaction, your wallet approves and signs it."
+                                info: "A registrar is the public ID of the account that files registrations - anyone can be one. With Wallez, the app never sees private keys: it builds the transaction and Wallez approves and signs it. With the built-in app wallet, the keys live in a wallet file on this device and the app signs itself."
                                 caption: {
                                     if (root.walletConnected)
                                         return "From your connected Wallez account (" + root.shortAddress(root.walletAddress) + "). Anchoring asks Wallez to approve each registration."
                                     const t = registrar.text.trim()
                                     if (t.length === 0)
-                                        return "Connect Wallez above to fill this from your wallet account, or paste an account ID (64 hex characters) from your wallet app."
+                                        return "Connect Wallez above, use the app wallet (Setup wallet below), or paste an account ID (64 hex characters) from your wallet app."
                                     return /^[0-9a-fA-F]{64}$/.test(t)
                                            ? "✓ 64 hex characters"
                                            : "needs 64 hex characters"
@@ -4170,7 +4819,7 @@ Item {
                                 // Storage, and print the registration tx.
                                 enabled: root.importRegion !== "" && impPath.text.trim().length > 0
                                 text: "Verify + store + register tx"
-                                tip: "Full workflow: verifies the file against Geofabrik's official published MD5, stores it on Logos Storage (gets a CID), and builds the registration transaction - the wallet signs it (no keys here)."
+                                tip: "Full workflow: verifies the file against Geofabrik's official published MD5, stores it on Logos Storage (gets a CID), and builds the registration transaction for your wallet to sign."
                                 onClicked: root.call("import", {
                                     region: root.importRegion,
                                     pbf: impPath.text.trim(),

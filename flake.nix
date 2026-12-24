@@ -11,6 +11,13 @@
       # ktmw32.
       inputs.nix-bundle-lgx.url = "github:aegonmyy/nix-bundle-lgx/main";
     };
+    # Wallez core (optional dependency of osm_app; see app/metadata.json).
+    # The input name must match the metadata name exactly: the builder
+    # resolves the dependency contract from flakeInputs.<name>.
+    e_wallet_core = {
+      url = "github:evice-labs/e-wallet-core/v0.4.4";
+      inputs.logos-module-builder.follows = "logos-module-builder";
+    };
     nixpkgs.follows = "logos-module-builder/nixpkgs";
     # WallezKit: drop-in QML wallet connector for Basecamp dApps. Pinned
     # to an exact revision (the v3.0.0 tag predates the capability API

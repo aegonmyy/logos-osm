@@ -27,8 +27,8 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{json, Value};
 
@@ -205,7 +205,7 @@ struct JobState {
     id: String,
     op: String,
     label: String,
-    /// "running" | "done" | "error"
+    /// "running" | "cancelling" | "cancelled" | "done" | "error"
     state: String,
     started_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -218,7 +218,18 @@ struct JobState {
     /// (it's a shared atomic cell, not data).
     #[serde(skip)]
     progress: Option<crate::progress::Progress>,
+    /// Early result for jobs whose useful output exists before the job
+    /// finishes (wallet create/import: the account + mnemonic are saved
+    /// on disk before the testnet sync, which can take minutes or fail).
+    /// `job_status` snapshots this as `partial_result` while running so
+    /// the UI can show the mnemonic immediately instead of losing it to
+    /// a later sync failure.
+    #[serde(skip)]
+    partial: Option<PartialCell>,
 }
+
+/// Shared cell a job writes its early (pre-sync) result into.
+type PartialCell = Arc<Mutex<Option<Value>>>;
 
 static JOBS: Mutex<Vec<JobState>> = Mutex::new(Vec::new());
 static JOB_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -236,11 +247,41 @@ fn job_now() -> u64 {
 /// duplicate so at most one long job (host OR fetch) runs per module
 /// process — also keeps a single download stream against Geofabrik/storage.
 fn running_long_job() -> Option<String> {
+    // "cancelling" still holds the slot: it frees only when the worker
+    // has actually stopped and the job reaches "cancelled".
     JOBS.lock()
         .unwrap()
         .iter()
-        .find(|j| j.state == "running" && (j.op == "host" || j.op == "fetch"))
+        .find(|j| {
+            (j.state == "running" || j.state == "cancelling") && (j.op == "host" || j.op == "fetch")
+        })
         .map(|j| j.id.clone())
+}
+
+/// Request cancellation of one running job. Sets the cooperative cancel
+/// flag the streaming loops poll; the job moves running -> cancelling ->
+/// cancelled (terminal, set by the worker thread when it unwinds).
+/// Returns the state after the request, or None for an unknown id.
+fn request_cancel(id: &str) -> Option<String> {
+    let mut g = JOBS.lock().unwrap();
+    let j = g.iter_mut().find(|j| j.id == id)?;
+    if j.state == "running" {
+        if let Some(p) = &j.progress {
+            p.cancel();
+        }
+        j.state = "cancelling".to_string();
+    }
+    Some(j.state.clone())
+}
+
+fn op_cancel_job(args: &Value) -> *mut c_char {
+    let Some(id) = str_arg(args, "job_id") else {
+        return err("cancel_job requires job_id");
+    };
+    match request_cancel(&id) {
+        Some(state) => ok(json!({ "job_id": id, "state": state })),
+        None => err(format!("unknown job {id}")),
+    }
 }
 
 /// Register a job, spawn its work, and return the job id. The closure runs
@@ -256,7 +297,21 @@ fn spawn_job<F>(
 where
     F: FnOnce() -> Result<Value, String> + Send + 'static,
 {
+    spawn_job_inner(op, label, progress, None, work)
+}
+
+fn spawn_job_inner<F>(
+    op: &str,
+    label: String,
+    progress: Option<crate::progress::Progress>,
+    partial: Option<PartialCell>,
+    work: F,
+) -> String
+where
+    F: FnOnce() -> Result<Value, String> + Send + 'static,
+{
     let id = format!("job-{}", JOB_SEQ.fetch_add(1, Ordering::Relaxed));
+    let cancel_cell = progress.clone();
     {
         let mut g = JOBS.lock().unwrap();
         // Keep the registry bounded: at most 12 finished jobs, oldest first.
@@ -280,6 +335,7 @@ where
             error: None,
             result: None,
             progress,
+            partial,
         });
     }
     let done_id = id.clone();
@@ -290,20 +346,75 @@ where
             .unwrap_or_else(|p| Err(format!("job panicked: {p:?}")));
         if let Ok(mut g) = JOBS.lock() {
             if let Some(j) = g.iter_mut().find(|j| j.id == done_id) {
-                match outcome {
-                    Ok(v) => {
-                        j.state = "done".to_string();
-                        j.result = Some(v);
-                    }
-                    Err(e) => {
-                        j.state = "error".to_string();
-                        j.error = Some(e);
+                // Cancellation wins over the outcome: a worker that was
+                // asked to stop reports "cancelled" even if its last
+                // checkpoint raced with completion.
+                if cancel_cell.as_ref().is_some_and(|p| p.is_cancelled()) || j.state == "cancelling"
+                {
+                    j.state = "cancelled".to_string();
+                    j.error = Some("cancelled by user".to_string());
+                    j.result = None;
+                } else {
+                    match outcome {
+                        Ok(v) => {
+                            j.state = "done".to_string();
+                            j.result = Some(v);
+                        }
+                        Err(e) => {
+                            j.state = "error".to_string();
+                            j.error = Some(e);
+                        }
                     }
                 }
             }
         }
     });
     id
+}
+
+/// Wallet-mutating ops are single-flight in the core: create, import,
+/// finish-setup and signing all open the same wallet files, and two at
+/// once can interleave storage saves. The QML disables its buttons
+/// while one runs; this is the last line of defense (a second click, a
+/// second module, a stale popup). Read-only status is exempt: opening
+/// the sealed storage to read the primary account is safe while a sync
+/// runs, and "Show my wallet" must never dead-end behind a long sync.
+static WALLET_OP_RUNNING: AtomicBool = AtomicBool::new(false);
+
+fn try_acquire_wallet_op() -> bool {
+    WALLET_OP_RUNNING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+}
+
+fn release_wallet_op() {
+    WALLET_OP_RUNNING.store(false, Ordering::SeqCst);
+}
+
+/// Spawn a wallet job under the single-flight guard. The work closure
+/// receives the partial-result cell to publish its early result (the
+/// saved account, and for create the mnemonic) before any sync.
+fn spawn_wallet_job<F>(op: &str, label: String, work: F) -> Result<String, String>
+where
+    F: FnOnce(PartialCell) -> Result<Value, String> + Send + 'static,
+{
+    if !try_acquire_wallet_op() {
+        return Err(
+            "Another wallet operation is already running. Wait for it to finish, then try again."
+                .to_string(),
+        );
+    }
+    let cell: PartialCell = Arc::new(Mutex::new(None));
+    let work_cell = cell.clone();
+    let id = spawn_job_inner(op, label, None, Some(cell), move || {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(work_cell)));
+        release_wallet_op();
+        match outcome {
+            Ok(r) => r,
+            Err(p) => Err(format!("job panicked: {p:?}")),
+        }
+    });
+    Ok(id)
 }
 
 /// Cheap status snapshot for one job — the op the UI polls.
@@ -332,6 +443,13 @@ fn op_job_status(args: &Value) -> *mut c_char {
                 // final result already carries bytes/cid). `total` is 0 when
                 // the transfer had no Content-Length (the UI shows "—").
                 if j.state == "running" {
+                    if let Some(cell) = &j.partial {
+                        if let Ok(guard) = cell.lock() {
+                            if let Some(partial) = &*guard {
+                                map.insert("partial_result".into(), partial.clone());
+                            }
+                        }
+                    }
                     if let Some(p) = &j.progress {
                         let (phase, done, total) = p.snapshot();
                         map.insert(
@@ -429,6 +547,12 @@ impl Storage for AnyStorage {
 fn client(st: &AppState) -> OsmClient<AnyStorage> {
     let storage = if st.memory {
         AnyStorage::Memory(MemoryStorage::new())
+    } else if configured_storage_url(st).is_some() {
+        // An explicit advanced-settings endpoint is pinned: reads must
+        // not silently fall back to the public node, or pointing
+        // storage_url at a dead endpoint still "works" via public and
+        // the override looks ignored.
+        AnyStorage::Codex(CodexStorage::new(primary_storage_url(st)))
     } else if st.public_storage_url.trim().is_empty() {
         AnyStorage::Codex(CodexStorage::new(primary_storage_url(st)))
     } else {
@@ -438,6 +562,17 @@ fn client(st: &AppState) -> OsmClient<AnyStorage> {
         ))
     };
     OsmClient::new(storage, &st.cache_dir).with_geofabrik_base(&st.geofabrik_url)
+}
+
+/// The user's pinned advanced-settings endpoint, when they set one.
+/// Empty and the standard local URL both mean auto-detect.
+fn configured_storage_url(st: &AppState) -> Option<String> {
+    let url = st.storage_url.trim().trim_end_matches('/');
+    if url.is_empty() || url == LOCAL_STORAGE_URL {
+        None
+    } else {
+        Some(url.to_string())
+    }
 }
 
 /// The configured storage endpoint, or the standard local one when the
@@ -477,7 +612,12 @@ async fn client_detected(st: &AppState) -> (OsmClient<AnyStorage>, StorageDetect
         .write_url
         .clone()
         .unwrap_or_else(|| detection.read_url.clone());
-    let fallback = public.map(CodexStorage::new);
+    // Pinned endpoint: no public fallback (see client()).
+    let fallback = if detection.source == crate::storage::StorageSource::Configured {
+        None
+    } else {
+        public.map(CodexStorage::new)
+    };
     let storage = AnyStorage::Fallback(FallbackStorage::new(CodexStorage::new(primary), fallback));
     (
         OsmClient::new(storage, &st.cache_dir).with_geofabrik_base(&st.geofabrik_url),
@@ -735,6 +875,7 @@ fn dispatch_op(name: &str, args: &Value) -> *mut c_char {
         }
         "sizes" => op_sizes(args),
         "job_status" => op_job_status(args),
+        "cancel_job" => op_cancel_job(args),
         "discover" => op_discover(args),
         "host" => op_host(args),
         "host_bulk" => op_host_bulk(args),
@@ -752,6 +893,7 @@ fn dispatch_op(name: &str, args: &Value) -> *mut c_char {
         "wallet_create" => op_wallet_create(args),
         "wallet_import" => op_wallet_import(args),
         "wallet_status" => op_wallet_status(args),
+        "wallet_ensure_primary" => op_wallet_ensure_primary(args),
         "lookup" => op_lookup(args),
         "lookup_bulk" => op_lookup_bulk(args),
         "geocode" => err("search moved to the osm_search module"),
@@ -775,20 +917,37 @@ fn dispatch_op(name: &str, args: &Value) -> *mut c_char {
                 })
                 .collect::<Vec<_>>())
         }),
-        // Drop every RUNNING job from the registry. The worker threads can't
-        // be killed mid-download (std::thread, no cancel token), but removing
-        // the job from the table means: (a) running_long_job() returns None so
-        // a new host/fetch can start immediately, and (b) when the orphaned
-        // thread finishes it finds its id gone and silently discards the
-        // result. From the UI's view the cleared task has stopped.
+        // Cancel every running job for real: set each job's cooperative
+        // cancel flag, which the download/store streams poll per chunk
+        // (and on a timer while stalled) and which is checked before
+        // import/catalog writes. Jobs stay in the registry as
+        // "cancelling" until their worker unwinds to "cancelled", and
+        // the long-job slot frees only then — a new host/fetch started
+        // in between is refused, never run concurrently with a dying
+        // download writing the same cache file.
         "clear_jobs" => {
-            let mut dropped = 0;
+            let mut cancelling = 0;
             if let Ok(mut g) = JOBS.lock() {
-                let before = g.len();
-                g.retain(|j| j.state != "running");
-                dropped = before - g.len();
+                for j in g.iter_mut() {
+                    // Running wallet jobs are never cancelled or
+                    // dropped here: dropping one would orphan its
+                    // single-flight guard and lose a created wallet's
+                    // mnemonic before the UI ever sees it.
+                    if j.state == "running"
+                        && !matches!(
+                            j.op.as_str(),
+                            "wallet_create" | "wallet_import" | "wallet_ensure_primary" | "sign_tx"
+                        )
+                    {
+                        if let Some(p) = &j.progress {
+                            p.cancel();
+                        }
+                        j.state = "cancelling".to_string();
+                        cancelling += 1;
+                    }
+                }
             }
-            ok(json!({ "cleared": dropped }))
+            ok(json!({ "cleared": cancelling, "cancelling": cancelling }))
         }
         other => err(format!("unknown op: {other}")),
     }
@@ -942,7 +1101,11 @@ fn op_host(args: &Value) -> *mut c_char {
     let registrar = match str_arg(args, "registrar_hex") {
         Some(h) => match parse_account(&h) {
             Ok(a) => Some(a),
-            Err(e) => return err(format!("registrar_hex: {e}")),
+            Err(e) => {
+                return err(format!(
+                    "That registrar account ID is not valid ({e}). Check it and try again."
+                ))
+            }
         },
         None => None,
     };
@@ -959,7 +1122,7 @@ fn op_host(args: &Value) -> *mut c_char {
         // most one download/stream is in flight.
         if let Some(existing) = running_long_job() {
             return err(format!(
-                "a long job is already running ({existing}); wait for it to finish, or clear tasks to stop it and start a new one"
+                "a long job is already running ({existing}); wait for it to finish, or cancel it (cancel_job / clear tasks) and start a new one once it stops"
             ));
         }
         let job_region = region.clone();
@@ -976,9 +1139,12 @@ fn op_host(args: &Value) -> *mut c_char {
             move || {
                 let (c, detection) = rt().block_on(client_detected(&job_st));
                 require_storage_write(&detection)?;
-                let c = c.with_progress(p_for_closure);
+                let c = c.with_progress(p_for_closure.clone());
                 let snap = rt()
                     .block_on(c.host_region(&job_region))
+                    .map_err(|e| format!("host {job_region}: {e:#}"))?;
+                p_for_closure
+                    .check()
                     .map_err(|e| format!("host {job_region}: {e:#}"))?;
                 c.catalog_record_hosted(&snap)
                     .map_err(|e| format!("catalog: {e:#}"))?;
@@ -1294,7 +1460,7 @@ fn op_fetch(args: &Value) -> *mut c_char {
         // One long job at a time — same rationale as op_host's guard.
         if let Some(existing) = running_long_job() {
             return err(format!(
-                "a long job is already running ({existing}); wait for it to finish, or clear tasks to stop it and start a new one"
+                "a long job is already running ({existing}); wait for it to finish, or cancel it (cancel_job / clear tasks) and start a new one once it stops"
             ));
         }
         let (jr, jc, jm) = (region.clone(), cid.clone(), checksum);
@@ -1747,7 +1913,9 @@ fn op_faucet_claim(args: &Value) -> *mut c_char {
         .or_else(|| str_arg(args, "registrar_hex"))
         .unwrap_or_else(|| st.registrar_hex.clone());
     if account_raw.trim().is_empty() {
-        return err("Connect Wallez or set a registrar account first, then claim.");
+        return err(
+            "Connect Wallez, use the app wallet, or set a registrar account first, then claim.",
+        );
     }
     let account = match parse_account(&account_raw) {
         Ok(a) => a,
@@ -1791,10 +1959,10 @@ fn op_faucet_claim(args: &Value) -> *mut c_char {
     }
 }
 
-/// Sign + submit a registration tx in-app using the LEZ wallet at
+/// Sign + submit a registration tx in-app using the app wallet at
 /// ~/.logos-osm/wallet/. Runs as a background job (wallet sync + submit +
 /// poll take minutes): returns {job_id} immediately; poll job_status for
-/// the result. The wallet must already exist (create_wallet example).
+/// the result. The wallet must already exist (Use app wallet creates it).
 fn op_sign_tx(args: &Value) -> *mut c_char {
     // Embedded-wallet fallback for every anchoring shape: one region
     // (`region`), a batch (`regions`, comma-separated, one batch tx), or
@@ -1813,11 +1981,13 @@ fn op_sign_tx(args: &Value) -> *mut c_char {
         Vec::new()
     };
     if kind != "init" && regions.is_empty() {
-        return err("sign_tx requires region (or regions, or kind init)");
+        return err("Choose a region to anchor first.");
     }
     let Some(reg_hex) = str_arg(args, "registrar_hex").or_else(|| str_arg(args, "owner_hex"))
     else {
-        return err("sign_tx requires registrar_hex (32-byte hex or base58)");
+        return err(
+            "Connect Wallez, use the app wallet, or set a registrar account first, then anchor.",
+        );
     };
     let registrar = match parse_account(&reg_hex) {
         Ok(a) => a,
@@ -1828,7 +1998,11 @@ fn op_sign_tx(args: &Value) -> *mut c_char {
     };
     let program_account = match require_program_account(&st) {
         Ok(a) => a,
-        Err(e) => return err(e.to_string()),
+        Err(_) => {
+            return err(
+                "The registry program is not configured in this app build yet, so anchoring cannot start.",
+            )
+        }
     };
     let (built, region_label) = if kind == "init" {
         (
@@ -1883,18 +2057,19 @@ fn op_sign_tx(args: &Value) -> *mut c_char {
     let region = region_label;
     let seq_url = st.sequencer_url.clone();
     let wallet_dir = str_arg(args, "wallet_dir").map(PathBuf::from);
-    let pw = str_arg(args, "wallet_password").unwrap_or_else(|| "testpw".to_string());
+    let pw = wallet_password(args);
     let label = format!("sign {} on-chain", region);
-    let job_id = spawn_job("sign_tx", label, None, move || {
+    let job_id = match spawn_wallet_job("sign_tx", label, move |_partial| {
         let dir = wallet_dir.unwrap_or_else(|| home_dir_path().join(".logos-osm").join("wallet"));
         let config_path = dir.join("config.json");
         let storage_path = dir.join("storage");
-        if !config_path.exists() {
-            return Err(format!(
-                "no wallet at {} — create one first (create_wallet example)",
-                dir.display()
-            ));
+        if !config_path.exists() && !storage_path.exists() {
+            return Err(
+                "No app wallet on this device yet. Use Use app wallet to generate or import one, then anchor again."
+                    .to_string(),
+            );
         }
+        restrict_wallet_dir(&dir);
         let overrides = WalletConfigOverrides {
             sequencer: Some(SequencerConnectionData {
                 sequencer_addr: seq_url.parse().map_err(|e| format!("sequencer url: {e}"))?,
@@ -1907,17 +2082,17 @@ fn op_sign_tx(args: &Value) -> *mut c_char {
         };
         let mut wallet =
             WalletCore::new_update_chain(config_path, storage_path, Some(overrides), &pw)
-                .map_err(|e| format!("opening wallet: {e:#}"))?;
+                .map_err(|e| format!("Could not open the app wallet on this device ({e:#}). Use Use app wallet to check it, then anchor again."))?;
         rt().block_on(async move {
             wallet
                 .sync_to_latest_block()
                 .await
-                .map_err(|e| format!("wallet sync: {e:#}"))?;
+                .map_err(|e| format!("The app wallet could not sync with the testnet ({e:#}). Check your connection, then anchor again."))?;
             let mentions = built.mentions();
             let h = wallet
                 .send_pub_tx(mentions, built.root, built.instruction.clone())
                 .await
-                .map_err(|e| format!("send_tx: {e:?}"))?;
+                .map_err(|e| format!("Submitting the registration failed ({e:?}). Nothing was anchored; try again."))?;
             // Poll for inclusion (up to 120 s).
             for _ in 0..60 {
                 if wallet.poll_transaction(h).await.is_ok() {
@@ -1928,7 +2103,7 @@ fn op_sign_tx(args: &Value) -> *mut c_char {
             wallet
                 .sync_to_latest_block()
                 .await
-                .map_err(|e| format!("post-tx sync: {e:#}"))?;
+                .map_err(|e| format!("The registration was submitted, but the wallet could not sync afterwards ({e:#}). Re-check the region status in a minute."))?;
             Ok(json!({
                 "tx_hash": format!("{:?}", h),
                 "region": region,
@@ -1936,7 +2111,10 @@ fn op_sign_tx(args: &Value) -> *mut c_char {
                 "included": true
             }))
         })
-    });
+    }) {
+        Ok(id) => id,
+        Err(e) => return err(e),
+    };
     ok(json!({ "job_id": job_id }))
 }
 
@@ -1954,18 +2132,46 @@ fn home_dir_path() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// Where the wallet lives (default ~/.logos-osm/wallet/ — same as the
-/// create_wallet example). Override via the `wallet_dir` arg.
+/// Where the wallet lives (default ~/.logos-osm/wallet/). Override via
+/// the `wallet_dir` arg.
 fn wallet_dir(args: &Value) -> PathBuf {
     str_arg(args, "wallet_dir")
         .map(PathBuf::from)
         .unwrap_or_else(|| home_dir_path().join(".logos-osm").join("wallet"))
 }
 
+/// The app wallet is a testnet convenience wallet: its storage is sealed
+/// under this built-in password (upstream seals with AES-GCM/Argon2id
+/// whenever the password is non-empty), not a password the user chose.
+/// The popup says so plainly. A real user password (prompt on create,
+/// unlock on open, change-password flow) is a follow-up; until then the
+/// wallet directory is restricted to the owner (0700) and the recovery
+/// phrase is the only way back in if the files are lost. Do not put
+/// anything of real value in this wallet.
+const DEFAULT_WALLET_PASSWORD: &str = "testpw";
+const PRIMARY_LABEL: &str = "primary";
+const DEFAULT_SEQUENCER_URL: &str = "https://testnet.lez.logos.co";
+
+fn wallet_password(args: &Value) -> String {
+    str_arg(args, "wallet_password").unwrap_or_else(|| DEFAULT_WALLET_PASSWORD.to_string())
+}
+
+/// Sequencer URL for wallet ops: the opened session's, else the testnet
+/// default. Status is a local read (constructing the client does not
+/// connect), so it must not dead-end just because no session is open.
+fn wallet_sequencer_url(args: &Value) -> String {
+    state_snapshot(args)
+        .map(|st| st.sequencer_url)
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_SEQUENCER_URL.to_string())
+}
+
 fn wallet_overrides(seq_url: &str) -> Result<WalletConfigOverrides, String> {
     Ok(WalletConfigOverrides {
         sequencer: Some(SequencerConnectionData {
-            sequencer_addr: seq_url.parse().map_err(|e| format!("sequencer url: {e}"))?,
+            sequencer_addr: seq_url
+                .parse()
+                .map_err(|_| "The testnet endpoint in settings is not a valid URL.".to_string())?,
             basic_auth: None,
         }),
         seq_tx_poll_max_blocks: Some(200),
@@ -1978,203 +2184,620 @@ fn wallet_overrides(seq_url: &str) -> Result<WalletConfigOverrides, String> {
     })
 }
 
-/// Generate a fresh wallet on disk: new keypair, new "primary" account,
-/// funded from genesis. Returns the account ID + mnemonic. The mnemonic is
-/// only returned here — the user must save it; it is not recoverable from
-/// the storage file.
-fn op_wallet_create(args: &Value) -> *mut c_char {
-    let dir = wallet_dir(args);
-    let pw = str_arg(args, "wallet_password").unwrap_or_else(|| "testpw".to_string());
-    let Some(st) = state_snapshot(args) else {
-        return err("osm not open: call open first (need sequencer_url)");
-    };
-    if dir.join("config.json").exists() {
-        return err(format!(
-            "a wallet already exists at {} — use wallet_import to replace it, or wallet_status to read it",
+/// Restrict the wallet directory to its owner (0700 on Unix). Best
+/// effort: a filesystem that refuses chmod must not brick the wallet.
+fn restrict_wallet_dir(dir: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
+fn ensure_wallet_dir(dir: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| {
+        format!(
+            "Could not create the app wallet folder at {} ({e}). Check that the folder is writable, then try again.",
             dir.display()
-        ));
-    }
-    std::fs::create_dir_all(&dir).ok();
-    let overrides = match wallet_overrides(&st.sequencer_url) {
-        Ok(o) => o,
-        Err(e) => return err(e),
-    };
-    // The wallet sync takes minutes against the flaky testnet — run as a
-    // background job so the op returns a job_id instantly (the >~1min sync
-    // result would be dropped by the RemoteObjects transport otherwise).
-    let job_id = spawn_job(
-        "wallet_create",
-        "generate wallet".to_string(),
-        None,
-        move || {
-            let (wallet, mnemonic) = WalletCore::new_init_storage(
-                dir.join("config.json"),
-                dir.join("storage"),
-                Some(overrides),
-                &pw,
-            )
-            .map_err(|e| format!("creating wallet: {e:#}"))?;
-            let (account_id, _wallet) = rt()
-                .block_on(wallet_account_or_err(wallet, "primary"))
-                .map_err(|e| e.to_string())?;
-            Ok(json!({
-                "created": true,
-                "account_id_hex": hex::encode(account_id.value()),
-                "account_id_b58": account_id.to_string(),
-                "mnemonic": mnemonic.to_string(),
-                "wallet_dir": dir.display().to_string()
-            }))
-        },
-    );
-    ok(json!({ "job_id": job_id, "op": "wallet_create" }))
+        )
+    })?;
+    restrict_wallet_dir(dir);
+    Ok(())
 }
 
-/// Import a wallet from a mnemonic (re-creates all derived keys). Wipes any
-/// existing wallet at the dir. Returns the primary account ID.
-fn op_wallet_import(args: &Value) -> *mut c_char {
-    let Some(mnemonic) = str_arg(args, "mnemonic") else {
-        return err("wallet_import requires mnemonic (the recovery phrase)");
-    };
-    let dir = wallet_dir(args);
-    let pw = str_arg(args, "wallet_password").unwrap_or_else(|| "testpw".to_string());
-    let Some(st) = state_snapshot(args) else {
-        return err("osm not open: call open first (need sequencer_url)");
-    };
-    let parsed = match bip39::Mnemonic::parse(&mnemonic) {
-        Ok(m) => m,
-        Err(e) => return err(format!("invalid mnemonic: {e}")),
-    };
-    // Wipe any existing wallet at this dir — importing replaces it.
-    if dir.join("config.json").exists() {
-        std::fs::remove_file(dir.join("config.json")).ok();
-        std::fs::remove_file(dir.join("storage")).ok();
-    }
-    std::fs::create_dir_all(&dir).ok();
-    let overrides = match wallet_overrides(&st.sequencer_url) {
-        Ok(o) => o,
-        Err(e) => return err(e),
-    };
-    // Background job (the wallet sync takes minutes — see wallet_create).
-    let job_id = spawn_job(
-        "wallet_import",
-        "import wallet".to_string(),
-        None,
-        move || {
-            // new_init_storage creates a fresh seed; restore_storage rebuilds
-            // from the imported mnemonic in place.
-            let (mut wallet, _new_mnemonic) = WalletCore::new_init_storage(
-                dir.join("config.json"),
-                dir.join("storage"),
-                Some(overrides),
-                &pw,
-            )
-            .map_err(|e| format!("initializing wallet storage: {e:#}"))?;
-            wallet.restore_storage(&parsed);
-            let (account_id, _wallet) = rt()
-                .block_on(wallet_account_or_err(wallet, "primary"))
-                .map_err(|e| e.to_string())?;
-            Ok(json!({
-                "imported": true,
-                "account_id_hex": hex::encode(account_id.value()),
-                "account_id_b58": account_id.to_string(),
-                "wallet_dir": dir.display().to_string()
-            }))
-        },
-    );
-    ok(json!({ "job_id": job_id, "op": "wallet_import" }))
+fn wallet_present(dir: &std::path::Path) -> bool {
+    dir.join("config.json").exists() || dir.join("storage").exists()
 }
 
-/// Check whether a wallet exists at the configured dir, and (if so) return
-/// the primary account ID. Deliberately FAST: reads the storage JSON
-/// directly (no WalletCore open, no network sync) so the popup can call it
-/// on every open. No balance (that needs a sync).
-fn op_wallet_status(args: &Value) -> *mut c_char {
-    let dir = wallet_dir(args);
-    if !dir.join("config.json").exists() {
-        return ok(json!({ "present": false, "wallet_dir": dir.display().to_string() }));
+type WalletCoreT = WalletCore<sequencer_service_rpc::SequencerClient>;
+
+/// Open the existing wallet properly, through the same password path
+/// signing uses. The storage file is sealed (AES-GCM/Argon2id under the
+/// built-in password), so it cannot be read as plaintext JSON — the old
+/// status op did exactly that, never found the primary account, and
+/// dead-ended every "Show my wallet" against a healthy wallet.
+fn open_wallet(dir: &std::path::Path, pw: &str, seq_url: &str) -> Result<WalletCoreT, String> {
+    let overrides = wallet_overrides(seq_url)?;
+    WalletCore::new_update_chain(
+        dir.join("config.json"),
+        dir.join("storage"),
+        Some(overrides),
+        pw,
+    )
+    .map_err(|e| {
+        format!(
+            "Could not open the app wallet on this device ({e:#}). Import your recovery phrase to restore it; importing backs up the current wallet first."
+        )
+    })
+}
+
+fn primary_account(wallet: &WalletCoreT) -> Option<lee_core::account::AccountId> {
+    use wallet::account::{AccountIdWithPrivacy, Label};
+    match wallet.storage().resolve_label(&Label::new(PRIMARY_LABEL)) {
+        Some(AccountIdWithPrivacy::Public(id)) => Some(id),
+        _ => None,
     }
-    let storage = match std::fs::read_to_string(dir.join("storage")) {
-        Ok(s) => s,
-        Err(e) => return err(format!("reading wallet storage: {e:#}")),
-    };
-    let v: Value = match serde_json::from_str(&storage) {
-        Ok(v) => v,
-        Err(e) => return err(format!("parsing wallet storage: {e:#}")),
-    };
-    let b58 = v
-        .pointer("/labels/primary/Public")
-        .and_then(|x| x.as_str())
-        .map(String::from);
-    let Some(b58) = b58 else {
-        return err("wallet has no 'primary' account (create one first)");
-    };
-    let account_id: lee_core::account::AccountId = match b58.parse() {
-        Ok(a) => a,
-        Err(e) => return err(format!("primary account id: {e}")),
-    };
-    let synced = v.get("last_synced_block").and_then(|x| x.as_u64());
-    ok(json!({
+}
+
+/// The wallet's public accounts (the ones that can be a registrar),
+/// with their labels, for the finish-setup state.
+fn wallet_accounts_json(wallet: &WalletCoreT) -> Vec<Value> {
+    use wallet::account::AccountIdWithPrivacy;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for (id, _chain_index) in wallet.storage().key_chain().public_account_ids() {
+        let hex = hex::encode(id.value());
+        if !seen.insert(hex.clone()) {
+            continue;
+        }
+        let labels: Vec<String> = wallet
+            .storage()
+            .labels_for_account(AccountIdWithPrivacy::Public(id))
+            .map(|l| l.to_string())
+            .collect();
+        out.push(json!({
+            "account_id_hex": hex,
+            "account_id_b58": id.to_string(),
+            "labels": labels,
+        }));
+    }
+    out
+}
+
+/// Status value for the popup: absent, present with a primary account,
+/// or present but setup unfinished (`needs_primary`, with the accounts
+/// that do exist) — never an error just because the primary account is
+/// missing. An error means the wallet files could not be opened at all.
+fn wallet_status_value(dir: &std::path::Path, pw: &str, seq_url: &str) -> Result<Value, String> {
+    if !wallet_present(dir) {
+        return Ok(json!({
+            "present": false,
+            "needs_primary": false,
+            "accounts": [],
+            "wallet_dir": dir.display().to_string(),
+        }));
+    }
+    restrict_wallet_dir(dir);
+    let wallet = open_wallet(dir, pw, seq_url)?;
+    let primary = primary_account(&wallet);
+    Ok(json!({
         "present": true,
-        "account_id_hex": hex::encode(account_id.value()),
-        "account_id_b58": b58,
-        "last_synced_block": synced,
-        "wallet_dir": dir.display().to_string()
+        "needs_primary": primary.is_none(),
+        "account_id_hex": primary.map(|id| hex::encode(id.value())),
+        "account_id_b58": primary.map(|id| id.to_string()),
+        "accounts": wallet_accounts_json(&wallet),
+        "last_synced_block": wallet.storage().last_synced_block(),
+        "wallet_dir": dir.display().to_string(),
     }))
 }
 
-// Create (or open) a "primary" account on a fresh wallet. Returns the
-// account id, or an error string. Does NOT auto-fund (funding is a testnet
-// convenience — run `cargo run -p osm-integration-tests --example fund_wallet`
-// separately; the account exists + can be made a registrar whether funded or
-// not, and registration gas comes from the signer's balance).
-async fn wallet_account_or_err(
-    mut wallet: WalletCore<sequencer_service_rpc::SequencerClient>,
-    label: &str,
-) -> Result<
-    (
-        lee_core::account::AccountId,
-        WalletCore<sequencer_service_rpc::SequencerClient>,
-    ),
-    String,
-> {
-    use wallet::cli::{
-        account::{AccountSubcommand, NewSubcommand},
-        Command, SubcommandReturnValue,
-    };
-    let result = wallet::cli::execute_subcommand(
-        &mut wallet,
-        Command::Account(AccountSubcommand::New(NewSubcommand::Public {
-            cci: None,
-            label: Some(label.to_string().into()),
-        })),
-    )
-    .await
-    .map_err(|e| format!("creating {label} account: {e:#}"))?;
-    let SubcommandReturnValue::RegisterAccount { account_id } = result else {
-        return Err(format!("expected a registered account id for {label}"));
-    };
-    // The testnet endpoint 502s in bursts; retry the sync on transient
-    // failures (10s backoff, up to 12 attempts) before giving up.
+/// Check the app wallet and return its primary account, or the
+/// finish-setup state when the wallet exists without one.
+fn op_wallet_status(args: &Value) -> *mut c_char {
+    let dir = wallet_dir(args);
+    let pw = wallet_password(args);
+    let seq_url = wallet_sequencer_url(args);
+    match wallet_status_value(&dir, &pw, &seq_url) {
+        Ok(v) => ok(v),
+        Err(e) => err(e),
+    }
+}
+
+/// How hard the post-create sync tries before reporting `sync: failed`.
+/// The account and mnemonic are already saved and shown by then, so a
+/// failed sync is a field in the result, never a lost wallet.
+struct SyncPolicy {
+    attempts: u32,
+    backoff: Duration,
+}
+
+impl SyncPolicy {
+    fn production() -> Self {
+        // The testnet endpoint 502s in bursts; retry transient failures
+        // (10s backoff, up to 12 attempts) before giving up.
+        Self {
+            attempts: 12,
+            backoff: Duration::from_secs(10),
+        }
+    }
+    #[cfg(test)]
+    fn fast_fail() -> Self {
+        Self {
+            attempts: 1,
+            backoff: Duration::ZERO,
+        }
+    }
+}
+
+async fn sync_wallet_best_effort(
+    wallet: &mut WalletCoreT,
+    policy: &SyncPolicy,
+) -> (&'static str, Option<String>) {
     let mut attempt = 0;
     loop {
         attempt += 1;
         match wallet.sync_to_latest_block().await {
-            Ok(_) => break,
+            Ok(_) => return ("synced", None),
             Err(e) => {
                 let m = e.to_string();
                 let transient = m.contains("502")
                     || m.contains("timed out")
                     || m.contains("connection closed")
                     || m.contains("connection refused");
-                if transient && attempt < 12 {
-                    tokio::time::sleep(Duration::from_secs(10)).await;
+                if transient && attempt < policy.attempts.max(1) {
+                    tokio::time::sleep(policy.backoff).await;
                     continue;
                 }
-                return Err(format!("post-create sync: {e:#}"));
+                return ("failed", Some(format!("{e:#}")));
             }
         }
     }
-    Ok((account_id, wallet))
+}
+
+struct WalletAccountOutcome {
+    account_id: lee_core::account::AccountId,
+    created_primary: bool,
+    sync_status: &'static str,
+    sync_error: Option<String>,
+    last_synced_block: u64,
+}
+
+/// Create (or select the existing) primary account on an opened wallet,
+/// publish it through `before_sync` the moment it is saved on disk,
+/// then sync best-effort. Account creation itself needs no network;
+/// only the sync does, and its failure is reported in the outcome
+/// instead of failing the job and losing the mnemonic.
+async fn wallet_account_or_err(
+    wallet: &mut WalletCoreT,
+    label: &str,
+    policy: &SyncPolicy,
+    before_sync: impl FnOnce(lee_core::account::AccountId, bool),
+) -> Result<WalletAccountOutcome, String> {
+    use wallet::account::{AccountIdWithPrivacy, Label};
+    use wallet::cli::{
+        account::{AccountSubcommand, NewSubcommand},
+        Command, SubcommandReturnValue,
+    };
+    match wallet.storage().resolve_label(&Label::new(label)) {
+        Some(AccountIdWithPrivacy::Public(account_id)) => {
+            before_sync(account_id, false);
+            return Ok(WalletAccountOutcome {
+                account_id,
+                created_primary: false,
+                sync_status: "pending",
+                sync_error: None,
+                last_synced_block: wallet.storage().last_synced_block(),
+            });
+        }
+        Some(AccountIdWithPrivacy::Private(_)) => {
+            return Err(format!(
+                "This wallet's '{label}' account is a private account, so it cannot be the registrar. Import your recovery phrase to rebuild the wallet; importing backs up the current wallet first."
+            ));
+        }
+        None => {}
+    }
+    let result = wallet::cli::execute_subcommand(
+        wallet,
+        Command::Account(AccountSubcommand::New(NewSubcommand::Public {
+            cci: None,
+            label: Some(label.to_string().into()),
+        })),
+    )
+    .await
+    .map_err(|e| {
+        format!(
+            "The wallet was saved on this device, but its primary account could not be created ({e:#}). Open Use app wallet and choose Finish wallet setup to try again."
+        )
+    })?;
+    let SubcommandReturnValue::RegisterAccount { account_id } = result else {
+        return Err(
+            "The wallet was saved on this device, but its primary account could not be created. Open Use app wallet and choose Finish wallet setup to try again."
+                .to_string(),
+        );
+    };
+    // The account is persisted by the create handler; publish it (and,
+    // for create, the mnemonic riding in the partial result) before
+    // the sync, which may take minutes or fail outright.
+    before_sync(account_id, true);
+    let (sync_status, sync_error) = sync_wallet_best_effort(wallet, policy).await;
+    Ok(WalletAccountOutcome {
+        account_id,
+        created_primary: true,
+        sync_status,
+        sync_error,
+        last_synced_block: wallet.storage().last_synced_block(),
+    })
+}
+
+fn set_partial(cell: &PartialCell, value: Value) {
+    if let Ok(mut guard) = cell.lock() {
+        *guard = Some(value);
+    }
+}
+
+/// Result JSON shared by create/import/finish-setup, in its early
+/// (sync pending) and final (sync synced/failed) forms.
+fn wallet_result_json(
+    base: Value,
+    account_id: Option<lee_core::account::AccountId>,
+    sync_status: &str,
+    sync_error: Option<&str>,
+    last_synced_block: Option<u64>,
+) -> Value {
+    let mut v = base;
+    if let Value::Object(ref mut map) = v {
+        map.insert(
+            "account_id_hex".into(),
+            json!(account_id.map(|id| hex::encode(id.value()))),
+        );
+        map.insert(
+            "account_id_b58".into(),
+            json!(account_id.map(|id| id.to_string())),
+        );
+        map.insert("sync".into(), json!(sync_status));
+        map.insert("sync_error".into(), json!(sync_error));
+        map.insert("last_synced_block".into(), json!(last_synced_block));
+    }
+    v
+}
+
+fn create_wallet_at(
+    dir: &std::path::Path,
+    pw: &str,
+    seq_url: &str,
+    policy: &SyncPolicy,
+    partial: &PartialCell,
+) -> Result<Value, String> {
+    if dir.join("storage").exists() {
+        return Err(
+            "An app wallet already exists on this device. Use Show my wallet to see its account, or import a recovery phrase to replace it (the current wallet is backed up first)."
+                .to_string(),
+        );
+    }
+    ensure_wallet_dir(dir)?;
+    let overrides = wallet_overrides(seq_url)?;
+    let (mut wallet, mnemonic) = WalletCore::new_init_storage(
+        dir.join("config.json"),
+        dir.join("storage"),
+        Some(overrides),
+        pw,
+    )
+    .map_err(|e| format!("Could not create the app wallet ({e:#}). Try again."))?;
+    // Persist immediately: from here the wallet exists on disk even if
+    // account creation or the sync fails, and finish-setup can complete
+    // it later instead of dead-ending on "already exists".
+    wallet.store_persistent_data().map_err(|e| {
+        format!("Could not save the new app wallet on this device ({e:#}). Check that the wallet folder is writable, then try again.")
+    })?;
+    restrict_wallet_dir(dir);
+    let base = json!({
+        "created": true,
+        "mnemonic": mnemonic.to_string(),
+        "wallet_dir": dir.display().to_string(),
+    });
+    // Publish the mnemonic before account creation and sync: it is the
+    // only copy, and no later failure may take it with it.
+    set_partial(
+        partial,
+        wallet_result_json(base.clone(), None, "pending", None, None),
+    );
+    let partial2 = partial.clone();
+    let base2 = base.clone();
+    let outcome = rt().block_on(wallet_account_or_err(
+        &mut wallet,
+        PRIMARY_LABEL,
+        policy,
+        move |account_id, _created| {
+            set_partial(
+                &partial2,
+                wallet_result_json(base2, Some(account_id), "pending", None, None),
+            );
+        },
+    ))?;
+    Ok(wallet_result_json(
+        base,
+        Some(outcome.account_id),
+        outcome.sync_status,
+        outcome.sync_error.as_deref(),
+        Some(outcome.last_synced_block),
+    ))
+}
+
+/// Generate a fresh app wallet: new keypair, new primary account, and a
+/// recovery mnemonic shown once. Runs as a job; the mnemonic and
+/// account are published as the job's partial result before the
+/// testnet sync, so a sync failure cannot lose them.
+fn op_wallet_create(args: &Value) -> *mut c_char {
+    let dir = wallet_dir(args);
+    if dir.join("storage").exists() {
+        return err(
+            "An app wallet already exists on this device. Use Show my wallet to see its account, or import a recovery phrase to replace it (the current wallet is backed up first).",
+        );
+    }
+    let pw = wallet_password(args);
+    let seq_url = wallet_sequencer_url(args);
+    match spawn_wallet_job(
+        "wallet_create",
+        "generate app wallet".to_string(),
+        move |partial| create_wallet_at(&dir, &pw, &seq_url, &SyncPolicy::production(), &partial),
+    ) {
+        Ok(job_id) => ok(json!({ "job_id": job_id, "op": "wallet_create" })),
+        Err(e) => err(e),
+    }
+}
+
+/// Where an import moves the previous wallet: a timestamped sibling
+/// directory. Refuses layouts where the move could take out more than
+/// the wallet (filesystem root, the home directory itself).
+fn wallet_backup_candidate(dir: &std::path::Path) -> Result<PathBuf, String> {
+    let name = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| {
+            "The app wallet folder is not a folder that can be backed up safely.".to_string()
+        })?;
+    let parent = dir.parent().ok_or_else(|| {
+        "The app wallet folder is not a folder that can be backed up safely.".to_string()
+    })?;
+    let home = home_dir_path();
+    if !home.as_os_str().is_empty() {
+        let canon =
+            |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        if canon(dir) == canon(&home) {
+            return Err(
+                "The app wallet folder is not a folder that can be backed up safely.".to_string(),
+            );
+        }
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut candidate = parent.join(format!("{name}.backup-{secs}"));
+    let mut n = 2;
+    while candidate.exists() {
+        candidate = parent.join(format!("{name}.backup-{secs}-{n}"));
+        n += 1;
+    }
+    Ok(candidate)
+}
+
+/// Move the whole existing wallet directory aside before an import.
+/// Moving the directory (not deleting selected files) keeps config,
+/// sealed storage and the spent-nullifier cache consistent with each
+/// other in the backup, and leaves the new wallet with a fresh
+/// nullifier cache instead of the old wallet's.
+fn backup_existing_wallet(dir: &std::path::Path) -> Result<Option<PathBuf>, String> {
+    if !dir.exists() {
+        return Ok(None);
+    }
+    if !dir.is_dir() {
+        return Err(format!(
+            "The app wallet path at {} is not a folder, so it cannot be backed up or replaced safely.",
+            dir.display()
+        ));
+    }
+    let mut entries = std::fs::read_dir(dir).map_err(|e| {
+        format!(
+            "Could not read the current app wallet folder at {} ({e}), so importing stopped before changing anything.",
+            dir.display()
+        )
+    })?;
+    if entries.next().is_none() {
+        return Ok(None);
+    }
+    let candidate = wallet_backup_candidate(dir)?;
+    std::fs::rename(dir, &candidate).map_err(|e| {
+        format!(
+            "Could not back up the current app wallet to {} ({e}), so importing stopped before changing anything.",
+            candidate.display()
+        )
+    })?;
+    restrict_wallet_dir(&candidate);
+    Ok(Some(candidate))
+}
+
+fn import_wallet_inner(
+    dir: &std::path::Path,
+    parsed: &bip39::Mnemonic,
+    pw: &str,
+    seq_url: &str,
+    policy: &SyncPolicy,
+    partial: &PartialCell,
+    backup_dir: Option<&std::path::Path>,
+) -> Result<Value, String> {
+    ensure_wallet_dir(dir)?;
+    let overrides = wallet_overrides(seq_url)?;
+    // new_init_storage creates a fresh seed; restore_storage rebuilds
+    // from the imported mnemonic in place.
+    let (mut wallet, _new_mnemonic) = WalletCore::new_init_storage(
+        dir.join("config.json"),
+        dir.join("storage"),
+        Some(overrides),
+        pw,
+    )
+    .map_err(|e| format!("Could not start the imported wallet ({e:#}). Try again."))?;
+    wallet.restore_storage(parsed);
+    wallet.store_persistent_data().map_err(|e| {
+        format!("Could not save the imported wallet on this device ({e:#}). Check that the wallet folder is writable, then try again.")
+    })?;
+    restrict_wallet_dir(dir);
+    let base = json!({
+        "imported": true,
+        "backup_dir": backup_dir.map(|p| p.display().to_string()),
+        "wallet_dir": dir.display().to_string(),
+    });
+    set_partial(
+        partial,
+        wallet_result_json(base.clone(), None, "pending", None, None),
+    );
+    let partial2 = partial.clone();
+    let base2 = base.clone();
+    let outcome = rt().block_on(wallet_account_or_err(
+        &mut wallet,
+        PRIMARY_LABEL,
+        policy,
+        move |account_id, _created| {
+            set_partial(
+                &partial2,
+                wallet_result_json(base2, Some(account_id), "pending", None, None),
+            );
+        },
+    ))?;
+    Ok(wallet_result_json(
+        base,
+        Some(outcome.account_id),
+        outcome.sync_status,
+        outcome.sync_error.as_deref(),
+        Some(outcome.last_synced_block),
+    ))
+}
+
+fn import_wallet_at(
+    dir: &std::path::Path,
+    parsed: &bip39::Mnemonic,
+    pw: &str,
+    seq_url: &str,
+    policy: &SyncPolicy,
+    partial: &PartialCell,
+) -> Result<Value, String> {
+    let backup = backup_existing_wallet(dir)?;
+    match import_wallet_inner(dir, parsed, pw, seq_url, policy, partial, backup.as_deref()) {
+        Ok(v) => Ok(v),
+        Err(e) => match &backup {
+            Some(b) => Err(format!(
+                "{e} Your previous wallet is backed up at {}.",
+                b.display()
+            )),
+            None => Err(e),
+        },
+    }
+}
+
+/// Import a wallet from a recovery phrase. The previous wallet is
+/// moved to a timestamped backup folder first, never deleted. Runs as
+/// a job; the account is published before the sync, as with create.
+fn op_wallet_import(args: &Value) -> *mut c_char {
+    let Some(mnemonic) = str_arg(args, "mnemonic") else {
+        return err("Paste your recovery phrase first, then import.");
+    };
+    // Validate before touching the existing wallet.
+    let parsed = match bip39::Mnemonic::parse(mnemonic.trim()) {
+        Ok(m) => m,
+        Err(_) => return err(
+            "That recovery phrase is not valid. Check the words and their order, then try again.",
+        ),
+    };
+    let dir = wallet_dir(args);
+    let pw = wallet_password(args);
+    let seq_url = wallet_sequencer_url(args);
+    match spawn_wallet_job(
+        "wallet_import",
+        "import app wallet".to_string(),
+        move |partial| {
+            import_wallet_at(
+                &dir,
+                &parsed,
+                &pw,
+                &seq_url,
+                &SyncPolicy::production(),
+                &partial,
+            )
+        },
+    ) {
+        Ok(job_id) => ok(json!({ "job_id": job_id, "op": "wallet_import" })),
+        Err(e) => err(e),
+    }
+}
+
+fn ensure_primary_at(
+    dir: &std::path::Path,
+    pw: &str,
+    seq_url: &str,
+    policy: &SyncPolicy,
+    partial: &PartialCell,
+) -> Result<Value, String> {
+    if !wallet_present(dir) {
+        return Err(
+            "No app wallet on this device yet. Generate a new one or import a recovery phrase first."
+                .to_string(),
+        );
+    }
+    restrict_wallet_dir(dir);
+    let mut wallet = open_wallet(dir, pw, seq_url)?;
+    let base = json!({
+        "ensured": true,
+        "wallet_dir": dir.display().to_string(),
+    });
+    let partial2 = partial.clone();
+    let base2 = base.clone();
+    let outcome = rt().block_on(wallet_account_or_err(
+        &mut wallet,
+        PRIMARY_LABEL,
+        policy,
+        move |account_id, created| {
+            let mut v = wallet_result_json(base2, Some(account_id), "pending", None, None);
+            if let Value::Object(ref mut map) = v {
+                map.insert("created_primary".into(), json!(created));
+            }
+            set_partial(&partial2, v);
+        },
+    ))?;
+    let mut v = wallet_result_json(
+        base,
+        Some(outcome.account_id),
+        outcome.sync_status,
+        outcome.sync_error.as_deref(),
+        Some(outcome.last_synced_block),
+    );
+    if let Value::Object(ref mut map) = v {
+        map.insert("created_primary".into(), json!(outcome.created_primary));
+    }
+    Ok(v)
+}
+
+/// Finish setup on an existing wallet that has no primary account:
+/// create/select it on the opened wallet. Runs as a job, like create.
+fn op_wallet_ensure_primary(args: &Value) -> *mut c_char {
+    let dir = wallet_dir(args);
+    if !wallet_present(&dir) {
+        return err(
+            "No app wallet on this device yet. Generate a new one or import a recovery phrase first.",
+        );
+    }
+    let pw = wallet_password(args);
+    let seq_url = wallet_sequencer_url(args);
+    match spawn_wallet_job(
+        "wallet_ensure_primary",
+        "finish wallet setup".to_string(),
+        move |partial| ensure_primary_at(&dir, &pw, &seq_url, &SyncPolicy::production(), &partial),
+    ) {
+        Ok(job_id) => ok(json!({ "job_id": job_id, "op": "wallet_ensure_primary" })),
+        Err(e) => err(e),
+    }
 }
 
 fn str_arg(args: &Value, key: &str) -> Option<String> {
@@ -2538,5 +3161,278 @@ mod tests {
         for region in ["germany", "france", "kenya"] {
             assert!(cached.contains_key(region), "missing {region}: {cached:?}");
         }
+    }
+
+    #[test]
+    fn cancel_job_unknown_and_clear_jobs_shape() {
+        let r = invoke("cancel_job", &json!({ "job_id": "job-999999" }));
+        assert_eq!(r["ok"], json!(false), "{r}");
+        assert!(r["error"].as_str().unwrap().contains("unknown job"), "{r}");
+        let r = invoke("cancel_job", &json!({}));
+        assert_eq!(r["ok"], json!(false), "{r}");
+    }
+
+    #[test]
+    fn pinned_storage_url_does_not_fall_back_to_public() {
+        // Aura's repro: relaunch with storage_url at a dead endpoint;
+        // fetch must fail against that endpoint, not silently succeed
+        // via the public read fallback with source "storage".
+        let (state, cache) = fresh_state();
+        let r = invoke(
+            "open",
+            &json!({
+                "state_path": state, "cache_dir": cache,
+                "storage_url": "http://127.0.0.1:9",
+                "public_storage_url": "http://103.45.247.114:8082",
+                "session": "pinned-storage-test",
+            }),
+        );
+        assert_eq!(r["ok"], json!(true), "{r}");
+        assert_eq!(r["result"]["storage_url"], json!("http://127.0.0.1:9"));
+        let r = invoke(
+            "fetch",
+            &json!({
+                "region": "thailand", "cid": "zDvZRwzmFakeCidForPinnedTest",
+                "md5_hex": "00000000000000000000000000000000",
+                "storage_only": true, "session": "pinned-storage-test",
+            }),
+        );
+        assert_eq!(r["ok"], json!(false), "{r}");
+        let e = r["error"].as_str().unwrap();
+        assert!(e.contains("127.0.0.1:9"), "{e}");
+        assert!(!e.contains("103.45.247.114"), "{e}");
+    }
+
+    // ---- App wallet regression tests -----------------------------------
+    // The sealed-storage bug: create sealed the storage under the
+    // built-in password, status parsed it as plaintext JSON, never
+    // found the primary account, and dead-ended. These run against a
+    // temp wallet dir and an unreachable sequencer (127.0.0.1:9), so
+    // the sync fails fast and the partial-success shape is exercised:
+    // account + mnemonic first, sync failure as a field.
+
+    const TEST_SEQ: &str = "http://127.0.0.1:9/";
+
+    fn empty_partial() -> PartialCell {
+        Arc::new(Mutex::new(None))
+    }
+
+    #[test]
+    fn wallet_create_then_status_returns_same_account() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("wallet");
+        let partial = empty_partial();
+        let created = create_wallet_at(
+            &dir,
+            DEFAULT_WALLET_PASSWORD,
+            TEST_SEQ,
+            &SyncPolicy::fast_fail(),
+            &partial,
+        )
+        .unwrap();
+        assert_eq!(created["created"], json!(true), "{created}");
+        let hex = created["account_id_hex"].as_str().unwrap().to_string();
+        assert_eq!(hex.len(), 64, "{created}");
+        let mnemonic = created["mnemonic"].as_str().unwrap();
+        assert!(
+            mnemonic.split_whitespace().count() >= 12,
+            "mnemonic present: {created}"
+        );
+        // Sync could not reach the sequencer: reported, not fatal.
+        assert_eq!(created["sync"], json!("failed"), "{created}");
+        assert!(created["sync_error"].is_string(), "{created}");
+        // The partial result published the account + mnemonic with the
+        // sync still pending, before its outcome was known.
+        let early = partial.lock().unwrap().clone().unwrap();
+        assert_eq!(early["sync"], json!("pending"), "{early}");
+        assert_eq!(early["account_id_hex"], json!(hex), "{early}");
+        assert_eq!(early["mnemonic"], json!(mnemonic), "{early}");
+        // Status opens the sealed storage and finds the same account.
+        let status = wallet_status_value(&dir, DEFAULT_WALLET_PASSWORD, TEST_SEQ).unwrap();
+        assert_eq!(status["present"], json!(true), "{status}");
+        assert_eq!(status["needs_primary"], json!(false), "{status}");
+        assert_eq!(status["account_id_hex"], json!(hex), "{status}");
+        assert_eq!(
+            status["account_id_b58"], created["account_id_b58"],
+            "{status}"
+        );
+        let accounts = status["accounts"].as_array().unwrap();
+        assert!(
+            accounts.iter().any(|a| a["account_id_hex"] == json!(hex)
+                && a["labels"].as_array().unwrap().contains(&json!("primary"))),
+            "primary listed with its label: {status}"
+        );
+        // Wallet dir is owner-only.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "wallet dir mode {mode:o}");
+        }
+        // Creating again is a plain refusal with a next step, and the
+        // existing wallet still reads fine afterwards.
+        let again = create_wallet_at(
+            &dir,
+            DEFAULT_WALLET_PASSWORD,
+            TEST_SEQ,
+            &SyncPolicy::fast_fail(),
+            &empty_partial(),
+        );
+        assert!(again.unwrap_err().contains("Show my wallet"));
+        let status = wallet_status_value(&dir, DEFAULT_WALLET_PASSWORD, TEST_SEQ).unwrap();
+        assert_eq!(status["account_id_hex"], json!(hex), "{status}");
+    }
+
+    #[test]
+    fn wallet_needs_primary_then_finish_setup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("wallet");
+        // A wallet saved on disk with no primary account yet (an
+        // interrupted create): init + persist, no account creation.
+        ensure_wallet_dir(&dir).unwrap();
+        let (wallet, _mnemonic) = WalletCore::new_init_storage(
+            dir.join("config.json"),
+            dir.join("storage"),
+            Some(wallet_overrides(TEST_SEQ).unwrap()),
+            DEFAULT_WALLET_PASSWORD,
+        )
+        .unwrap();
+        wallet.store_persistent_data().unwrap();
+        drop(wallet);
+        let status = wallet_status_value(&dir, DEFAULT_WALLET_PASSWORD, TEST_SEQ).unwrap();
+        assert_eq!(status["present"], json!(true), "{status}");
+        assert_eq!(status["needs_primary"], json!(true), "{status}");
+        assert!(status["account_id_hex"].is_null(), "{status}");
+        assert!(status["accounts"].is_array(), "{status}");
+        // Finish setup creates the primary without needing the sync.
+        let ensured = ensure_primary_at(
+            &dir,
+            DEFAULT_WALLET_PASSWORD,
+            TEST_SEQ,
+            &SyncPolicy::fast_fail(),
+            &empty_partial(),
+        )
+        .unwrap();
+        assert_eq!(ensured["ensured"], json!(true), "{ensured}");
+        assert_eq!(ensured["created_primary"], json!(true), "{ensured}");
+        assert_eq!(ensured["sync"], json!("failed"), "{ensured}");
+        let hex = ensured["account_id_hex"].as_str().unwrap().to_string();
+        let status = wallet_status_value(&dir, DEFAULT_WALLET_PASSWORD, TEST_SEQ).unwrap();
+        assert_eq!(status["needs_primary"], json!(false), "{status}");
+        assert_eq!(status["account_id_hex"], json!(hex), "{status}");
+        // Finishing again selects the same account instead of failing
+        // on the taken label.
+        let again = ensure_primary_at(
+            &dir,
+            DEFAULT_WALLET_PASSWORD,
+            TEST_SEQ,
+            &SyncPolicy::fast_fail(),
+            &empty_partial(),
+        )
+        .unwrap();
+        assert_eq!(again["created_primary"], json!(false), "{again}");
+        assert_eq!(again["account_id_hex"], json!(hex), "{again}");
+        assert_eq!(again["sync"], json!("pending"), "{again}");
+    }
+
+    #[test]
+    fn wallet_import_backs_up_previous_wallet() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("wallet");
+        let created = create_wallet_at(
+            &dir,
+            DEFAULT_WALLET_PASSWORD,
+            TEST_SEQ,
+            &SyncPolicy::fast_fail(),
+            &empty_partial(),
+        )
+        .unwrap();
+        let old_hex = created["account_id_hex"].as_str().unwrap().to_string();
+        // A spent-nullifier cache belonging to the old wallet.
+        std::fs::write(dir.join("storage.nullifiers"), b"old-wallet-cache").unwrap();
+        let phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        let parsed = bip39::Mnemonic::parse(phrase).unwrap();
+        let imported = import_wallet_at(
+            &dir,
+            &parsed,
+            DEFAULT_WALLET_PASSWORD,
+            TEST_SEQ,
+            &SyncPolicy::fast_fail(),
+            &empty_partial(),
+        )
+        .unwrap();
+        assert_eq!(imported["imported"], json!(true), "{imported}");
+        let new_hex = imported["account_id_hex"].as_str().unwrap().to_string();
+        assert_ne!(new_hex, old_hex, "{imported}");
+        // The old wallet moved whole to the timestamped backup: its
+        // storage still opens to the old account, and its nullifier
+        // cache went with it instead of leaking into the new wallet.
+        let backup = PathBuf::from(imported["backup_dir"].as_str().unwrap());
+        assert!(backup.is_dir(), "backup at {}", backup.display());
+        assert_eq!(
+            std::fs::read(backup.join("storage.nullifiers")).unwrap(),
+            b"old-wallet-cache"
+        );
+        let new_cache = std::fs::read(dir.join("storage.nullifiers")).unwrap_or_default();
+        assert_ne!(new_cache, b"old-wallet-cache");
+        let backup_status =
+            wallet_status_value(&backup, DEFAULT_WALLET_PASSWORD, TEST_SEQ).unwrap();
+        assert_eq!(
+            backup_status["account_id_hex"],
+            json!(old_hex),
+            "{backup_status}"
+        );
+        let status = wallet_status_value(&dir, DEFAULT_WALLET_PASSWORD, TEST_SEQ).unwrap();
+        assert_eq!(status["account_id_hex"], json!(new_hex), "{status}");
+        // The same phrase in a fresh dir derives the same primary.
+        let dir2 = tmp.path().join("wallet2");
+        let imported2 = import_wallet_at(
+            &dir2,
+            &parsed,
+            DEFAULT_WALLET_PASSWORD,
+            TEST_SEQ,
+            &SyncPolicy::fast_fail(),
+            &empty_partial(),
+        )
+        .unwrap();
+        assert_eq!(imported2["account_id_hex"], json!(new_hex), "{imported2}");
+        assert!(imported2["backup_dir"].is_null(), "{imported2}");
+    }
+
+    #[test]
+    fn wallet_status_absent_and_unopenable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("wallet");
+        let status = wallet_status_value(&dir, DEFAULT_WALLET_PASSWORD, TEST_SEQ).unwrap();
+        assert_eq!(status["present"], json!(false), "{status}");
+        assert_eq!(status["needs_primary"], json!(false), "{status}");
+        assert_eq!(status["accounts"], json!([]), "{status}");
+        // Finish-setup with no wallet is a plain next step, not a crash.
+        let e = ensure_primary_at(
+            &dir,
+            DEFAULT_WALLET_PASSWORD,
+            TEST_SEQ,
+            &SyncPolicy::fast_fail(),
+            &empty_partial(),
+        )
+        .unwrap_err();
+        assert!(e.contains("Generate a new one"), "{e}");
+        // Corrupt storage: an error that names the recovery path.
+        ensure_wallet_dir(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), b"{}").unwrap();
+        std::fs::write(dir.join("storage"), b"not a wallet").unwrap();
+        let e = wallet_status_value(&dir, DEFAULT_WALLET_PASSWORD, TEST_SEQ).unwrap_err();
+        assert!(e.contains("Import your recovery phrase"), "{e}");
+        // The backup move refuses layouts that are not a wallet folder.
+        assert!(wallet_backup_candidate(std::path::Path::new("/")).is_err());
+    }
+
+    #[test]
+    fn wallet_ops_are_single_flight() {
+        assert!(try_acquire_wallet_op());
+        assert!(!try_acquire_wallet_op(), "second wallet op refused");
+        release_wallet_op();
+        assert!(try_acquire_wallet_op());
+        release_wallet_op();
     }
 }

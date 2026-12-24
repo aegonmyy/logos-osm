@@ -318,6 +318,9 @@ impl Storage for FallbackStorage {
     async fn get_bytes(&self, cid: &str) -> Result<Bytes> {
         match self.primary.get_bytes(cid).await {
             Ok(bytes) => Ok(bytes),
+            Err(primary_err) if crate::progress::is_cancelled(&primary_err) => {
+                Err(primary_err)
+            }
             Err(primary_err) => match &self.fallback {
                 Some(fallback) => fallback.get_bytes(cid).await.map_err(|fallback_err| {
                     anyhow::anyhow!(
@@ -334,6 +337,10 @@ impl Storage for FallbackStorage {
     async fn get_to_file(&self, cid: &str, dest: &Path) -> Result<DownloadOutcome> {
         match self.primary.get_to_file(cid, dest).await {
             Ok(outcome) => Ok(outcome),
+            // Cancellation is not a storage failure: no public fallback.
+            Err(primary_err) if crate::progress::is_cancelled(&primary_err) => {
+                Err(primary_err)
+            }
             Err(primary_err) => match &self.fallback {
                 Some(fallback) => fallback.get_to_file(cid, dest).await.map_err(|fallback_err| {
                     anyhow::anyhow!(
@@ -419,6 +426,12 @@ impl Storage for CodexStorage {
                     use futures::StreamExt as _;
                     let pc = p.clone();
                     reqwest::Body::wrap_stream(stream.map(move |res| {
+                        if pc.is_cancelled() {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::Interrupted,
+                                "job cancelled",
+                            ));
+                        }
                         if let Ok(ref b) = res {
                             pc.add(b.len() as u64);
                         }
@@ -535,7 +548,28 @@ impl Storage for CodexStorage {
                 .map_err(|e| RetryErr::Fatal(anyhow::anyhow!("create {}: {e}", dest.display())))?;
             let mut writer = tokio::io::BufWriter::with_capacity(1 << 20, file);
             let mut stream = resp.bytes_stream();
-            while let Some(chunk) = stream.next().await {
+            loop {
+                let next = match &self.progress {
+                    Some(p) => {
+                        let mut tick = tokio::time::interval(std::time::Duration::from_millis(200));
+                        loop {
+                            tokio::select! {
+                                c = stream.next() => break c,
+                                _ = tick.tick() => {
+                                    if p.is_cancelled() {
+                                        drop(writer);
+                                        let _ = tokio::fs::remove_file(dest).await;
+                                        return Err(RetryErr::Fatal(
+                                            crate::progress::Cancelled.into(),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    None => stream.next().await,
+                };
+                let Some(chunk) = next else { break };
                 let chunk: Bytes =
                     chunk.map_err(|e| RetryErr::Transient(anyhow::anyhow!("stream {url}: {e}")))?;
                 hasher.update(&chunk);

@@ -50,10 +50,53 @@ assert.match(logic.plainError("germany is not in the local catalog (host it firs
 assert.match(logic.plainError("InsufficientFundsError"), /faucet top-up/);
 assert.match(logic.plainError("user rejected"), /Nothing was submitted/);
 assert.match(logic.plainError("e_wallet_core not available"), /Wallez is not installed/);
-assert.match(logic.plainError("module not found: e_wallet_core"), /Evice catalog/);
+assert.match(logic.plainError("module not found: e_wallet_core"), /no extra catalog needed/);
 assert.match(logic.plainError("Module not found"), /built-in app wallet/);
 assert.equal(logic.plainError("The faucet is low on funds right now."), "The faucet is low on funds right now.");
 assert.match(logic.plainError(""), /Try again/);
+// App-wallet errors: plain next steps, no internal op names, no
+// developer commands, no funded-account claim.
+assert.match(
+  logic.plainError("a wallet already exists at /home/x/.logos-osm/wallet — use wallet_import to replace it, or wallet_status to read it"),
+  /Show my wallet/
+);
+assert.match(logic.plainError("wallet has no 'primary' account (create one first)"), /Finish wallet setup/);
+assert.match(logic.plainError("Another wallet operation is already running."), /Wait for it to finish/);
+assert.match(logic.plainError("Wrong password, or the storage file is corrupted"), /Import your recovery phrase/);
+assert.match(logic.plainError("parsing wallet storage: expected value"), /Import your recovery phrase/);
+assert.match(logic.plainError("invalid mnemonic: word not in wordlist"), /recovery phrase is not valid/);
+assert.match(logic.plainError("post-create sync: 502 Bad Gateway"), /saved on this device/);
+assert.match(
+  logic.plainError("Wallet created. Fund it with: cargo run -p osm-integration-tests --example fund_wallet"),
+  /faucet top-up/
+);
+for (const raw of [
+  "wallet_create failed",
+  "wallet_import requires mnemonic",
+  "wallet_status: wallet_ensure_primary sign_tx job_status",
+]) {
+  const plain = logic.plainError(raw);
+  assert.ok(!/wallet_create|wallet_import|wallet_status|wallet_ensure_primary|sign_tx|job_status/.test(plain), `op name leaked: ${plain}`);
+}
+
+// Wallez availability: the module answering at all (even locked /
+// not set up) is available; only a transport failure is absent; an
+// empty answer is unknown and the caller retries or times out.
+assert.equal(logic.wallezAvailability(true), "available");
+assert.equal(logic.wallezAvailability(false), "available");
+assert.equal(logic.wallezAvailability("true"), "available");
+assert.equal(logic.wallezAvailability("false"), "available");
+assert.equal(logic.wallezAvailability('{"ok":true,"result":false}'), "available");
+assert.equal(logic.wallezAvailability({ ok: false, error: "Wallet is locked" }), "available");
+assert.equal(logic.wallezAvailability("Wallez is not initialized yet"), "available");
+assert.equal(logic.wallezAvailability('{"error":"Invalid response"}'), "unavailable");
+assert.equal(logic.wallezAvailability("Host module 'e_wallet_core' is not available"), "unavailable");
+assert.equal(logic.wallezAvailability("module not found: e_wallet_core"), "unavailable");
+assert.equal(logic.wallezAvailability(""), "unknown");
+assert.equal(logic.wallezAvailability(null), "unknown");
+assert.equal(logic.wallezAvailability(undefined), "unknown");
+assert.match(logic.wallezInstallGuidance(), /no extra catalog needed/);
+assert.match(logic.wallezInstallGuidance(), /built-in app wallet/);
 
 // One status line: anchoring beats transient beats wallet+storage.
 assert.equal(
@@ -100,6 +143,11 @@ for (const needle of [
   "Step 1 of 3",
   "Step 3 of 3",
   "Use app wallet",
+  "Wallez not installed",
+  "How to install",
+  "probeWallez",
+  "wallezAvailable",
+  "wallezInstallPopup",
 ]) {
   assert.ok(main.includes(needle), `Main.qml is missing UI wiring: ${needle}`);
 }
@@ -108,6 +156,34 @@ for (const needle of [
 assert.ok(!main.includes("0E76FA"), "kit default blue remains");
 assert.ok(!main.includes("opacity: enabled ?"), "opacity disabled hack remains");
 
+// App-wallet popup: finish-setup state, partial results before sync,
+// busy feedback, mnemonic copy + saved gate, import confirmation,
+// convenience-wallet warning, and no dead-end Show my wallet.
+for (const needle of [
+  '"wallet_ensure_primary"',
+  "Finish wallet setup",
+  "Create primary account",
+  "partial_result",
+  "needs_primary",
+  "Show my wallet",
+  "Copy mnemonic",
+  "I saved my recovery mnemonic somewhere safe.",
+  "I understand importing replaces the current app wallet (it is backed up first).",
+  "Testnet convenience wallet: it has no password you choose yet",
+  "walletBusy",
+  "statusChecking",
+  "clearSecrets",
+  "walletMnemonicDismissedJobId",
+  "fillRegistrarFromAppWallet",
+  "use the app wallet (Setup wallet below)",
+  "With Wallez, the app never sees private keys",
+]) {
+  assert.ok(main.includes(needle), `Main.qml is missing app-wallet wiring: ${needle}`);
+}
+assert.ok(!main.includes("cargo run"), "developer command remains in user copy");
+assert.ok(!main.includes("fund_wallet"), "fund_wallet instruction remains in user copy");
+assert.ok(!main.includes("funded 'primary'"), "funded-account claim remains");
+assert.ok(!main.includes("The app never sees private keys: it builds the transaction, your wallet approves"), "unscoped never-sees-keys claim remains");
 assert.ok(!main.includes("still uses the app wallet"), "stale signing note remains");
 assert.ok(!main.includes("osm register "), "CLI command card remains");
 
