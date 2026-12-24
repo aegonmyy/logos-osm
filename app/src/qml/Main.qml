@@ -444,6 +444,12 @@ Item {
     // click always gets feedback instead of silence.
     property bool walletBusy: false
     property string walletBusyText: ""
+    // The job whose mnemonic is on screen, and the job whose mnemonic
+    // the user already closed the popup on. A still-syncing create
+    // keeps publishing its partial result; without this, reopening
+    // the popup would resurrect a mnemonic cleared on close.
+    property string walletMnemonicJobId: ""
+    property string walletMnemonicDismissedJobId: ""
     function setWalletBusy(text) {
         root.walletBusy = true
         root.walletBusyText = text
@@ -1061,7 +1067,7 @@ Item {
     // so the partial result already shows them; the final result only
     // settles the sync line. A closed popup is never repopulated with
     // a mnemonic it cleared on close.
-    function applyWalletResult(op, res, isPartial) {
+    function applyWalletResult(op, res, isPartial, jobId) {
         if (!res) return
         if (op === "wallet_ensure_primary" && res.account_id_hex)
             root.fillRegistrarFromAppWallet(res.account_id_hex, !isPartial)
@@ -1072,7 +1078,9 @@ Item {
             walletPopup.accountB58 = res.account_id_b58 || ""
             walletPopup.needsPrimary = false
         }
-        if (res.mnemonic && res.mnemonic !== walletPopup.mnemonic) {
+        if (res.mnemonic && jobId !== root.walletMnemonicDismissedJobId
+                && res.mnemonic !== walletPopup.mnemonic) {
+            root.walletMnemonicJobId = jobId || ""
             walletPopup.mnemonic = res.mnemonic
             walletPopup.mnemonicSaved = false
             walletPopup.copiedMsg = ""
@@ -1125,7 +1133,7 @@ Item {
             if (j.partial_result
                     && (j.op === "wallet_create" || j.op === "wallet_import"
                         || j.op === "wallet_ensure_primary"))
-                root.applyWalletResult(j.op, j.partial_result, true)
+                root.applyWalletResult(j.op, j.partial_result, true, j.id)
             // Live progress tick: update the row's summary (state stays
             // "running" so the elapsed timer keeps going).
             if (j.progress) {
@@ -1170,7 +1178,7 @@ Item {
             root.clearWalletBusy()
             if (j.op !== "sign_tx") {
                 if (j.state === "done" && j.result) {
-                    root.applyWalletResult(j.op, j.result, false)
+                    root.applyWalletResult(j.op, j.result, false, j.id)
                 } else if (walletPopup.opened) {
                     walletPopup.stage = "done"
                     walletPopup.syncMsg = ""
@@ -2710,7 +2718,10 @@ Item {
         }
         onClosed: {
             // The mnemonic and any typed phrase live only while the
-            // popup is open.
+            // popup is open, and a still-running create job must not
+            // put the mnemonic back when the popup reopens.
+            if (wp.mnemonic.length)
+                wp.t.walletMnemonicDismissedJobId = wp.t.walletMnemonicJobId
             wp.clearSecrets()
             wp.stage = "intro"
             wp.resultMsg = ""; wp.syncMsg = ""; wp.backupMsg = ""

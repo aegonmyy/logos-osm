@@ -173,6 +173,7 @@ for (const needle of [
   "walletBusy",
   "statusChecking",
   "clearSecrets",
+  "walletMnemonicDismissedJobId",
   "fillRegistrarFromAppWallet",
   "use the app wallet (Setup wallet below)",
   "With Wallez, the app never sees private keys",
