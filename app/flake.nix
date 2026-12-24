@@ -50,6 +50,7 @@
             rm -rf $out/lib/qml/WallezKit
             mkdir -p $out/lib/qml/WallezKit
             cp -r ${wallez-kit}/. $out/lib/qml/WallezKit/
+            chmod -R u+w $out/lib/qml/WallezKit
             # Theme the kit modal to the app palette; the kit has
             # no theme injection point, so overwrite its Theme.qml.
             cp ${./wallez-theme.qml} $out/lib/qml/WallezKit/Theme.qml
