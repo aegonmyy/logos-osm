@@ -74,6 +74,27 @@
         "type": "github"
       }
     },
+    "e_wallet_core": {
+      "inputs": {
+        "logos-module-builder": [
+          "logos-module-builder"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796889912,
+        "narHash": "sha256-KbQt65q6wmy5TIIcYeuVOg+CtxO5LpgD8Z6ypp0XoEo=",
+        "owner": "evice-labs",
+        "repo": "e-wallet-core",
+        "rev": "cf596a6bbd1afaa8bfd00b64ca1f510f96e53e93",
+        "type": "github"
+      },
+      "original": {
+        "owner": "evice-labs",
+        "ref": "v0.4.4",
+        "repo": "e-wallet-core",
+        "type": "github"
+      }
+    },
     "logos-capability-module": {
       "inputs": {
         "logos-module-builder": "logos-module-builder_2"
@@ -8102,6 +8123,7 @@
     },
     "root": {
       "inputs": {
+        "e_wallet_core": "e_wallet_core",
         "logos-module-builder": "logos-module-builder",
         "nixpkgs": [
           "logos-module-builder",
