@@ -2566,9 +2566,53 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             spacing: 12
-            ConnectButton {
-                provider: wallet
-                connectModal: connectModal
+            // App-styled connect control. WallezKit's ConnectButton
+            // hardcodes its own blue theme (Theme.qml is readonly with
+            // no injection point, and its button text shares
+            // textPrimary with the modal, so a palette swap alone
+            // cannot put dark text on the yellow accent). This keeps
+            // the kit Provider/ConnectModal flow and renders the
+            // button in the app theme: PButton yellow when
+            // disconnected, connected pill + teal-outline Disconnect.
+            PButton {
+                visible: !root.walletConnected
+                text: wallet.isConnecting ? "Connecting..." : "Connect Wallez"
+                tip: "Connect your Wallez account. It becomes the registrar, and registration approvals go to Wallez."
+                enabled: !wallet.isConnecting
+                opacity: enabled ? 1.0 : 0.55
+                onClicked: connectModal.open()
+            }
+            RowLayout {
+                visible: root.walletConnected
+                spacing: 8
+                Rectangle {
+                    implicitHeight: 34
+                    implicitWidth: connectedRow.implicitWidth + 24
+                    radius: 6
+                    color: root.cPanel
+                    border.width: 1
+                    border.color: root.cHair
+                    RowLayout {
+                        id: connectedRow
+                        anchors.centerIn: parent
+                        spacing: 7
+                        Rectangle {
+                            width: 7; height: 7; radius: 4
+                            color: root.cGood
+                        }
+                        Text {
+                            text: root.shortAddress(root.walletAddress)
+                            font.family: root.fMono
+                            font.pixelSize: 12
+                            color: root.cInk
+                        }
+                    }
+                }
+                SButton {
+                    text: "Disconnect"
+                    tip: "Disconnect Wallez. The registrar field becomes editable again and the app wallet signs."
+                    onClicked: wallet.disconnect()
+                }
             }
             Text {
                 Layout.fillWidth: true

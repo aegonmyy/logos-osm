@@ -367,7 +367,13 @@ jobs:
             echo "::error::wallet material found in the app .lgx"
             exit 1
           fi
-          echo "WallezKit present in app .lgx, no wallet material."
+          # The bundled kit theme is the app palette, not the kit
+          # default blue: Theme.qml is overwritten at bundle time.
+          if tar xOzf "$APP_LGX" | grep -aq "0E76FA"; then
+            echo "::error::kit default blue theme still in app .lgx"
+            exit 1
+          fi
+          echo "WallezKit present in app .lgx, themed to app palette, no wallet material."
 
       - name: "Smoke: extracted plugin loads + dispatches over the module C ABI"
         # No Rust core in this job (no cargo): health() must dispatch through
