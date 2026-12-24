@@ -551,9 +551,7 @@ impl Storage for CodexStorage {
             loop {
                 let next = match &self.progress {
                     Some(p) => {
-                        let mut tick = tokio::time::interval(
-                            std::time::Duration::from_millis(200),
-                        );
+                        let mut tick = tokio::time::interval(std::time::Duration::from_millis(200));
                         loop {
                             tokio::select! {
                                 c = stream.next() => break c,

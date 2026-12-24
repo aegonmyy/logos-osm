@@ -228,8 +228,7 @@ fn running_long_job() -> Option<String> {
         .unwrap()
         .iter()
         .find(|j| {
-            (j.state == "running" || j.state == "cancelling")
-                && (j.op == "host" || j.op == "fetch")
+            (j.state == "running" || j.state == "cancelling") && (j.op == "host" || j.op == "fetch")
         })
         .map(|j| j.id.clone())
 }
@@ -311,20 +310,21 @@ where
                 // Cancellation wins over the outcome: a worker that was
                 // asked to stop reports "cancelled" even if its last
                 // checkpoint raced with completion.
-                if cancel_cell.as_ref().is_some_and(|p| p.is_cancelled())
-                    || j.state == "cancelling"
+                if cancel_cell.as_ref().is_some_and(|p| p.is_cancelled()) || j.state == "cancelling"
                 {
                     j.state = "cancelled".to_string();
                     j.error = Some("cancelled by user".to_string());
                     j.result = None;
-                } else match outcome {
-                    Ok(v) => {
-                        j.state = "done".to_string();
-                        j.result = Some(v);
-                    }
-                    Err(e) => {
-                        j.state = "error".to_string();
-                        j.error = Some(e);
+                } else {
+                    match outcome {
+                        Ok(v) => {
+                            j.state = "done".to_string();
+                            j.result = Some(v);
+                        }
+                        Err(e) => {
+                            j.state = "error".to_string();
+                            j.error = Some(e);
+                        }
                     }
                 }
             }
