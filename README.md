@@ -1,3 +1,5 @@
+<p align="center"><img src="app/src/icons/icon.png" alt="OSM on Logos logo: a yellow map pin holding a network of mirrored nodes" width="112"></p>
+
 # OSM on Logos: decentralized OpenStreetMap distribution
 
 OpenStreetMap is the free, community-built map of the world. But to download
