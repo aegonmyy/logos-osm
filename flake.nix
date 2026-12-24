@@ -28,9 +28,9 @@
       # The OSM core module. Its Rust core (liblogos_osm.so on Linux,
       # .dylib on macOS, .dll on Windows) is loaded at runtime via dlopen.
       # They are pre-built and committed under module/vendor/<system>/
-      # (x86_64-linux via scripts/build-ffi.sh in release mode,
-      # aarch64-linux and aarch64-darwin via their build-*-cdylib
-      # workflows, Windows via scripts/build-windows-cdylib.sh).
+      # (x86_64-linux and aarch64-linux via the build-linux-cdylib
+      # workflow, aarch64-darwin via build-darwin-cdylib, Windows via
+      # scripts/build-windows-cdylib.sh).
       # Packaging does not compile the core, so a stale vendored binary
       # ships silently: scripts/check-vendored-core.sh (CI:
       # vendored-core-check) fails when a shipped core is missing or

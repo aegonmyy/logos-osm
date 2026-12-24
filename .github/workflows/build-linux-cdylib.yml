@@ -44,6 +44,7 @@ jobs:
           RISC0_DEV_MODE: "1"
         run: |
           cargo build --release -p logos-osm
+          strip target/release/liblogos_osm.so
           grep -a -q actor_states target/release/liblogos_osm.so
 
       - name: Verify output
