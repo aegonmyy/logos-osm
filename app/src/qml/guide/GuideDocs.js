@@ -78,21 +78,25 @@ about them only when a registration transaction is signed and submitted
 
 ## Connect
 
-The four fields say where the pieces live:
+Connect Wallez at the top and the registrar fills itself from your
+wallet account. Anchoring a fetched region then asks Wallez to approve
+the registration; without Wallez, the embedded app wallet signs it.
 
-- **Storage URL** — your Logos Storage node. The default points at a
-  local one (http://127.0.0.1:8080). Fetched blobs land here, and this is
-  what your node serves to others.
-- **Geofabrik URL** — where the region files download from. Leave the
-  default unless you run a mirror.
+Storage is detected automatically: your local Logos Storage node when
+it answers, otherwise the public read-only node for downloads. Hosting
+stores bytes on your own node, so fetching to host still needs it
+running. The status line under the header says which storage answered.
+
+- **Registrar** — your account ID (64 hex characters), filled from
+  Wallez or pasted by hand.
 - **Cache dir** — where downloaded files stay on disk, so re-fetching and
   verifying skip the network.
-- **Registrar** — your account ID (64 hex characters), used when you ask
-  for a registration transaction. Find it in your wallet under
-  account details.
+- **Advanced settings** — storage, public-node, faucet, and Geofabrik
+  endpoints. Most people never need them.
 
-The dot next to STORAGE goes green when your storage node answers the
-open call, red when it does not.
+A new registrar account can claim a faucet top-up (button under the
+header) for its first registration fee: one claim per account per day,
+only while the balance is low.
 
 ## Pick regions
 

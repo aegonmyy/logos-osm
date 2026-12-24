@@ -6,6 +6,7 @@ import QtQuick.Layouts
 // guide/GuideDocs.js next to this file — the module builder packages the
 // whole qml tree, so it ships inside the .lgx (see the Guide tab).
 import "guide/GuideDocs.js" as GuideDocs
+import "JourneyLogic.js" as Journey
 
 // WallezKit (evice-labs/e-wallet-kit), bundled into the .lgx next to
 // this file by the flake: the wallet connector for Basecamp dApps.
@@ -39,9 +40,10 @@ Item {
     // ---- Wallez wallet connection ---------------------------------------
     // The connected Wallez account is the registrar: its hex form fills
     // the REGISTRAR field and persists through the same save round-trip
-    // as a hand-pasted value. Signing still runs on the existing path
-    // (the app wallet); Wallez approval for registrations is not wired
-    // yet, and the UI says so where it matters.
+    // as a hand-pasted value. Anchoring proposes the core-built
+    // transaction to Wallez (proposePubTx) for approval; when Wallez is
+    // not connected, the embedded app wallet signs the same transaction
+    // through the core's sign_tx op.
     readonly property bool walletConnected: wallet.isConnected
     readonly property string walletAddress: wallet.activeAddress
     readonly property string walletRegistrarHex: root.base58ToHex(wallet.activeAddress)
@@ -63,50 +65,12 @@ Item {
     // Provider errors are already mostly plain language; map the
     // host-missing case (Wallez not installed / not in Basecamp) to a
     // sentence a first-time user can act on.
-    function plainWalletError(err) {
-        const e = String(err || "")
-        if (e.indexOf("e_wallet_core") !== -1 || e.indexOf("not available") !== -1)
-            return "Wallez is not available here. Install and open the Wallez app in Basecamp, then connect again."
-        if (e.indexOf("locked") !== -1 || e.indexOf("Locked") !== -1)
-            return "Wallez is locked. Unlock it in the Wallez app, then connect again."
-        if (e.indexOf("not initialized") !== -1 || e.indexOf("Null engine") !== -1)
-            return "Wallez is not set up yet. Open the Wallez app and finish its setup, then connect again."
-        return e
-    }
+    function plainWalletError(err) { return Journey.plainError(err) }
 
     // "Public/<base58>" (or a bare base58 id) -> 64-char hex, the form
     // the registrar field and the core expect. Returns "" for anything
     // that is not a 32-byte base58 account id.
-    function base58ToHex(addr) {
-        let s = String(addr || "").trim()
-        const slash = s.indexOf("/")
-        if (slash !== -1) s = s.substring(slash + 1)
-        if (!s.length) return ""
-        const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-        const bytes = [0]
-        for (let i = 0; i < s.length; i++) {
-            const v = alphabet.indexOf(s[i])
-            if (v === -1) return ""
-            let carry = v
-            for (let j = 0; j < bytes.length; j++) {
-                carry += bytes[j] * 58
-                bytes[j] = carry & 0xff
-                carry >>= 8
-            }
-            while (carry > 0) {
-                bytes.push(carry & 0xff)
-                carry >>= 8
-            }
-        }
-        let leading = 0
-        while (leading < s.length && s[leading] === "1") leading++
-        while (bytes.length > 1 && bytes[bytes.length - 1] === 0) bytes.pop()
-        const out = []
-        for (let i = 0; i < leading; i++) out.push(0)
-        for (let i = bytes.length - 1; i >= 0; i--) out.push(bytes[i])
-        if (out.length !== 32) return ""
-        return out.map(b => (b < 16 ? "0" : "") + b.toString(16)).join("")
-    }
+    function base58ToHex(addr) { return Journey.base58ToHex(addr) }
 
     // Fill + persist the registrar from the connected account. The save
     // re-fires `open`, whose result seeds the fields back; the open
@@ -155,6 +119,132 @@ Item {
     // Storage reachability, from the open result: unknown | ok | fail.
     // Drives the dot next to the STORAGE label in Host §01.
     property string storageReach: "unknown"
+    // One plain status line under the header: wallet, storage, faucet,
+    // and anchoring all report through it instead of scattering
+    // messages across sections. `transientStatus` is the latest event
+    // (claim, anchor step); the line falls back to wallet + storage.
+    property string storageMessage: ""
+    property string transientStatus: ""
+    property bool showAdvanced: false
+    readonly property string statusLineText: Journey.statusLine(
+        root.anchorStatus, root.transientStatus,
+        root.walletStatusText, root.storageMessage)
+
+    // Anchoring queue: chunks of at most 24 regions (the registry batch
+    // cap), one chunk at a time because Wallez shows one approval modal
+    // at a time. anchorCurrent: {regions, stage, requestId, polls} with
+    // stage building | proposing | polling | signing | verifying.
+    property var anchorQueue: []
+    property var anchorCurrent: null
+    property string anchorStatus: ""
+    property var anchorVerifyRegions: []
+
+    // Plain-language errors: core/wallet errors are mostly readable;
+    // map the known opaque ones to a sentence with a next step.
+    function plainError(err) { return Journey.plainError(err) }
+
+    function setStatus(text) { root.transientStatus = text }
+
+    // Start anchoring fetched regions: Wallez approval when connected,
+    // embedded app wallet otherwise. One batch transaction per chunk.
+    function startAnchoring(regions) {
+        if (!regions || regions.length === 0 || root.anchorCurrent) return
+        if (Journey.anchorPath(root.walletConnected, registrar.text.trim()) === "needs-registrar") {
+            root.setStatus("Connect Wallez or set a registrar account first, then anchor.")
+            return
+        }
+        root.anchorQueue = Journey.chunkRegions(regions, 24)
+        root.nextAnchorChunk()
+    }
+
+    function nextAnchorChunk() {
+        if (root.anchorQueue.length === 0) {
+            root.anchorCurrent = null
+            root.anchorStatus = ""
+            return
+        }
+        const regions = root.anchorQueue[0]
+        root.anchorQueue = root.anchorQueue.slice(1)
+        const label = regions.length === 1 ? regions[0] : regions.length + " regions"
+        if (root.walletConnected) {
+            root.anchorCurrent = { regions: regions, stage: "building", requestId: "", polls: 0 }
+            root.anchorStatus = "Building the registration for " + label + "..."
+            if (regions.length === 1)
+                root.call("register", { region: regions[0], registrar_hex: root.walletRegistrarHex })
+            else
+                root.call("register_bulk", { regions: regions.join(","), registrar_hex: root.walletRegistrarHex })
+        } else {
+            root.anchorCurrent = { regions: regions, stage: "signing", requestId: "", polls: 0 }
+            root.anchorStatus = "Signing the registration for " + label + " with the app wallet..."
+            root.call("sign_tx", { regions: regions.join(","), registrar_hex: registrar.text.trim(), job: true })
+        }
+    }
+
+    // Hand the core-built envelope to Wallez and poll its decision.
+    function proposeAnchor(tx, regions) {
+        const label = regions.length === 1 ? regions[0] : regions.length + " regions"
+        if (!tx || !tx.wallez) {
+            root.finishAnchor(false, "The core did not return a transaction to approve. Update the osm module, then try again.")
+            return
+        }
+        root.anchorCurrent = { regions: regions, stage: "proposing", requestId: "", polls: 0 }
+        root.anchorStatus = "Approve the registration for " + label + " in Wallez..."
+        const env = tx.wallez
+        wallet.proposePubTx(env.mentions, env.calldata_hex, {
+            rootIndex: env.root_index,
+            payerId: root.walletAddress,
+            description: env.description
+        }, function(res) {
+            if (!root.anchorCurrent) return
+            if (res && res.ok && res.request_id) {
+                root.anchorCurrent = { regions: regions, stage: "polling", requestId: res.request_id, polls: 0 }
+                root.anchorStatus = "Waiting for Wallez approval for " + label + "..."
+            } else {
+                root.finishAnchor(false, root.plainError(res && res.error ? res.error : "Wallez did not accept the request."))
+            }
+        })
+    }
+
+    // Poll Wallez for the approval outcome (driven by the 1 Hz timer).
+    function pollAnchor() {
+        const cur = root.anchorCurrent
+        if (!cur || cur.stage !== "polling") return
+        if (cur.polls % 3 !== 0) { cur.polls++; return }
+        cur.polls++
+        if (cur.polls > 300) {
+            root.finishAnchor(false, "Wallez approval timed out. Nothing was submitted; try anchoring again.")
+            return
+        }
+        wallet.getRequestStatus(cur.requestId, function(res) {
+            if (!root.anchorCurrent || root.anchorCurrent.requestId !== cur.requestId) return
+            const status = res && res.status ? String(res.status) : ""
+            if (status === "submitted" || status === "proof_ready") {
+                root.verifyAnchor(cur.regions, res.tx_hash || "")
+            } else if (status === "rejected" || status === "cancelled" || status === "canceled") {
+                root.finishAnchor(false, "The registration was rejected in Wallez. Nothing was submitted.")
+            } else if (res && res.ok === false && res.error) {
+                root.finishAnchor(false, root.plainError(res.error))
+            }
+            // pending_approval and unknown states keep polling.
+        })
+    }
+
+    // Submitted is not anchored until the registry reads back: verify by
+    // lookup, then report. The lookup_bulk handler finalizes the line.
+    function verifyAnchor(regions, txHash) {
+        root.anchorCurrent = { regions: regions, stage: "verifying", requestId: "", polls: 0 }
+        root.anchorVerifyRegions = regions.slice()
+        root.anchorStatus = "Submitted. Checking the registry..."
+        root.call("lookup_bulk", { regions: regions.join(",") })
+    }
+
+    function finishAnchor(ok, message) {
+        root.anchorCurrent = null
+        root.anchorQueue = []
+        root.anchorVerifyRegions = []
+        root.anchorStatus = ""
+        root.setStatus(message)
+    }
 
     // Consumer tab: one single-select region per section, its own picker.
     property string fetchRegion: ""
@@ -268,8 +358,13 @@ Item {
             program_account_hex: "e5f426063b8c8092fecb95f6459cbe728df5879574245bcca252cb1ce5842ca0"
         }
         if (withConfig) {
-            const s = storageUrl.text.trim()
-            if (s.length) args.storage_url = s
+            // Advanced endpoints: empty storage URL means auto-detect
+            // (local node, else public read fallback); empty public /
+            // faucet URLs mean not configured. Always sent so clearing
+            // a field clears the saved value.
+            args.storage_url = storageUrl.text.trim()
+            args.public_storage_url = publicStorageUrl.text.trim()
+            args.faucet_url = faucetUrl.text.trim()
             const g = geofabrikUrl.text.trim()
             if (g.length) args.geofabrik_url = g
             // The cache dir placeholder "osm-cache" lets the core resolve a
@@ -577,7 +672,7 @@ Item {
                 const bytes = res.bytes !== undefined ? root.fmtBytes(res.bytes) : ""
                 if (res.workflow === "verified+stored") {
                     const cid = String(res.cid || "").substring(0, 10)
-                    const tx = res.tx ? " · tx ready → sign with wallet" : ""
+                    const tx = res.tx ? " · anchoring in Wallez" : ""
                     return region + " · verified + stored ✓"
                          + (bytes ? " · " + bytes : "")
                          + (cid ? " · cid " + cid + "…" : "")
@@ -606,13 +701,19 @@ Item {
             }
             case "probe_storage": {
                 const ms = res.latency_ms !== undefined ? res.latency_ms + " ms" : ""
-                if (res.ok)
-                    return "storage reachable ✓" + (ms ? " · " + ms : "")
-                                  + (res.bytes ? " · " + res.bytes + " B roundtrip" : "")
-                return "storage unreachable ✗"
-                     + (ms ? " · " + ms : "")
-                     + (res.error ? " · " + String(res.error) : "")
+                if (res.message)
+                    return String(res.message) + (ms ? " · " + ms : "")
+                return res.ok ? "storage reachable ✓" : "storage unreachable ✗"
             }
+            case "storage_status":
+                return res.message ? String(res.message) : "storage checked"
+            case "faucet_claim":
+                return res.message ? String(res.message) : "faucet claim sent"
+            case "faucet_status":
+                return res.message ? String(res.message) : "faucet checked"
+            case "register":
+            case "register_bulk":
+                return "registration transaction built"
             case "sign_tx": {
                 if (res.included)
                     return (res.region || "") + " · signed + submitted ✓"
@@ -662,7 +763,7 @@ Item {
         if (r.ok) {
             root.updateTask(t.id, { state: "done", summary: root.taskSummary(core, r, t) })
         } else {
-            root.updateTask(t.id, { state: "error", summary: r.error || "failed" })
+            root.updateTask(t.id, { state: "error", summary: root.plainError(r.error) })
         }
     }
 
@@ -694,7 +795,10 @@ Item {
         root.hostQueue = root.hostQueue.slice(1)
         // Job mode: a real host runs minutes and its direct result never
         // survives the transport; the loop advances from job_status polls.
-        root.call("host", { region: root.hostCurrent, job: true })
+        const args = { region: root.hostCurrent, job: true }
+        const reg = registrar.text.trim()
+        if (/^[0-9a-fA-F]{64}$/.test(reg)) args.registrar_hex = reg
+        root.call("host", args)
     }
 
     // ---- Job polling --------------------------------------------------------
@@ -804,8 +908,16 @@ Item {
             })
             if (entry.host) root.onHostJobDone(j.result || {})
         } else {
-            if (task) root.updateTask(task.id, { state: "error", summary: j.error || "failed" })
+            if (task) root.updateTask(task.id, { state: "error", summary: root.plainError(j.error) })
             if (entry.host) root.onHostJobError(j.error || "fetch failed")
+        }
+        // A finished embedded-wallet anchoring job verifies by lookup,
+        // exactly like a Wallez-submitted one.
+        if (j.op === "sign_tx" && root.anchorCurrent && root.anchorCurrent.stage === "signing") {
+            if (j.state === "done")
+                root.verifyAnchor(root.anchorCurrent.regions, (j.result && j.result.tx_hash) || "")
+            else
+                root.finishAnchor(false, root.plainError(j.error))
         }
         // A finished wallet job resolves the setup popup: done stage shows
         // the account details; an error shows the failure message.
@@ -877,6 +989,10 @@ Item {
         root.jobStatusMisses = 0
         root.hostLoopActive = false
         root.hostQueue = []
+        root.anchorQueue = []
+        root.anchorCurrent = null
+        root.anchorStatus = ""
+        root.anchorVerifyRegions = []
         root.tasks = []
         if (root.sizesLoading) root.sizesLoading = false
         if (root.discoverState === "pending") root.discoverState = "ok"
@@ -957,7 +1073,11 @@ Item {
                 // back, and at boot the saved values (not the placeholder
                 // defaults) fill the fields.
                 if (r.result) {
-                    if (r.result.storage_url) storageUrl.text = r.result.storage_url
+                    // Advanced endpoints seed exactly as saved; empty
+                    // storage URL is auto-detect mode.
+                    storageUrl.text = r.result.storage_url || ""
+                    publicStorageUrl.text = r.result.public_storage_url || ""
+                    faucetUrl.text = r.result.faucet_url || ""
                     if (r.result.geofabrik_url) geofabrikUrl.text = r.result.geofabrik_url
                     if (r.result.cache_dir) cacheDir.text = r.result.cache_dir
                     if (r.result.registrar_hex) registrar.text = r.result.registrar_hex
@@ -971,6 +1091,8 @@ Item {
                 // leaves it expanded).
                 if (wasSave) {
                     storageUrl.showSaved()
+                    publicStorageUrl.showSaved()
+                    faucetUrl.showSaved()
                     geofabrikUrl.showSaved()
                     cacheDir.showSaved()
                     registrar.showSaved()
@@ -986,7 +1108,51 @@ Item {
                     root.regionStatuses = r.result.region_statuses
                     root.rebuildRegionModel()
                 }
-                root.runDiscover()
+                // Detect storage (local, else public fallback) before
+                // discover; the storage_status handler continues the
+                // startup chain and sets the one status line.
+                root.call("storage_status", {})
+            }
+        } else if (op === "storage_status") {
+            if (r.ok && r.result) {
+                root.storageMessage = r.result.message || ""
+                root.storageReach = (r.result.source === "none") ? "fail" : "ok"
+            }
+            root.runDiscover()
+        } else if (op === "faucet_claim") {
+            root.setStatus(r.ok && r.result && r.result.message
+                           ? String(r.result.message)
+                           : root.plainError(r.error))
+        } else if (op === "faucet_status") {
+            if (r.ok && r.result && r.result.message)
+                root.setStatus(String(r.result.message))
+        } else if (op === "register" || op === "register_bulk") {
+            // The envelope for the anchoring chunk being built.
+            if (root.anchorCurrent && root.anchorCurrent.stage === "building") {
+                if (r.ok && r.result)
+                    root.proposeAnchor(r.result, root.anchorCurrent.regions)
+                else
+                    root.finishAnchor(false, root.plainError(r.error))
+            }
+        } else if (op === "import") {
+            // Verify+store built a registration tx: anchor it through
+            // Wallez right away when connected.
+            if (r.ok && r.result && r.result.tx && root.walletConnected && !root.anchorCurrent) {
+                root.anchorQueue = []
+                root.proposeAnchor(r.result.tx, [r.result.region])
+            }
+        } else if (op === "sign_tx") {
+            // Embedded-wallet fallback job: attach the poll so the
+            // anchoring queue advances when signing finishes.
+            if (r.ok && r.result && r.result.job_id) {
+                const t = root.runningTaskFor("sign_tx")
+                if (t) {
+                    const next = Object.assign({}, root.jobPolls)
+                    next[r.result.job_id] = { taskId: t.id, host: false }
+                    root.jobPolls = next
+                }
+            } else if (root.anchorCurrent && root.anchorCurrent.stage === "signing") {
+                root.finishAnchor(false, root.plainError(r.error))
             }
         } else if (op === "regions" || op === "regions-list") {
             if (r.ok && r.result && r.result.regions) {
@@ -1061,8 +1227,8 @@ Item {
                 root.rebuildRegionModel()
             }
             // Finalize the fetch-run group row with the on-chain verdict:
-            // "N fetched · X · M/K registered" — M < K means the CLI wallet
-            // registration step is still pending (the Regions tab badges
+            // "N fetched · X · M/K registered" — M < K means anchoring
+            // is still pending (the Regions tab badges
             // carry the per-region detail).
             if (root.hostRunCheck.length > 0 && root.hostTaskId >= 0) {
                 let reg = 0
@@ -1077,7 +1243,7 @@ Item {
                                + root.fmtBytes(root.hostBytes) + " · "
                                + reg + "/" + root.hostRunCheck.length
                                + (reg < root.hostRunCheck.length
-                                  ? " registered - finish with the CLI wallet"
+                                  ? " registered - anchor to finish"
                                   : " registered ✓")
                     })
                 }
@@ -1088,6 +1254,31 @@ Item {
                     return !(s && s.registered === true)
                 })
                 root.hostRunCheck = []
+            }
+            // Anchoring verification: submitted counts only once the
+            // registry reads the regions back as registered.
+            if (root.anchorCurrent && root.anchorCurrent.stage === "verifying"
+                    && root.anchorVerifyRegions.length > 0) {
+                const regions = root.anchorVerifyRegions
+                let reg = 0
+                for (let i = 0; i < regions.length; i++) {
+                    const st = root.regionStatuses[regions[i]]
+                    if (st && st.registered === true) reg++
+                }
+                const label = regions.length === 1 ? regions[0] : regions.length + " regions"
+                root.anchorVerifyRegions = []
+                root.anchorCurrent = null
+                root.lastRunPending = root.lastRunPending.filter(
+                    p => regions.indexOf(p) < 0)
+                if (root.anchorQueue.length > 0) {
+                    root.setStatus("Anchored " + label + " ✓")
+                    root.nextAnchorChunk()
+                } else {
+                    root.anchorStatus = ""
+                    root.setStatus(reg === regions.length
+                        ? "Anchored " + label + " on-chain ✓"
+                        : "Submitted " + label + "; the registry has not confirmed it yet. Re-check in a minute.")
+                }
             }
         } else if (op === "lookup") {
             root.onFetchLookupResult(r)
@@ -1142,7 +1333,7 @@ Item {
         // outcome is already shown as a human status line in the task row,
         // so dumping the raw JSON would just repeat it less readably.
         // Failed ops always dump, so the error is visible in full.
-        const tailored = (op === "fetch" || op === "import" || op === "update" || op === "probe_storage" || op === "sign_tx" || op === "wallet_create" || op === "wallet_import" || op === "wallet_status")
+        const tailored = (op === "fetch" || op === "import" || op === "update" || op === "probe_storage" || op === "storage_status" || op === "faucet_claim" || op === "faucet_status" || op === "register" || op === "register_bulk" || op === "sign_tx" || op === "wallet_create" || op === "wallet_import" || op === "wallet_status")
         if (op !== "job_status" && !(r.ok && tailored)) {
             if (root.currentTab === 0)      out.outputText  = consoleText
             else if (root.currentTab === 1) outR.outputText = consoleText
@@ -1208,9 +1399,11 @@ Item {
         interval: 1000
         repeat: true
         running: root.runningTasks > 0
+                 || (root.anchorCurrent !== null && root.anchorCurrent.stage === "polling")
         onTriggered: {
             root.taskTick++
             root.pollJobs()
+            root.pollAnchor()
         }
     }
 
@@ -2368,11 +2561,21 @@ Item {
             }
             Text {
                 Layout.fillWidth: true
-                text: root.walletStatusText
+                text: root.statusLineText
                 font.family: root.fSans
                 font.pixelSize: 12
                 color: root.walletConnected ? root.cGood : root.cMuted
                 elide: Text.ElideRight
+                ToolTip.visible: statusMouse.containsMouse
+                ToolTip.text: root.statusLineText
+                MouseArea { id: statusMouse; anchors.fill: parent; hoverEnabled: true }
+            }
+            SButton {
+                text: "Claim faucet top-up"
+                tip: "Ask the faucet for a small balance top-up so this registrar account can pay its first registration fee. One claim per account per day, only while the balance is low."
+                enabled: registrar.text.trim().length === 64
+                opacity: enabled ? 1.0 : 0.4
+                onClicked: root.call("faucet_claim", { registrar_hex: registrar.text.trim() })
             }
         }
 
@@ -2677,7 +2880,16 @@ Item {
                         numeral: "01"
                         heading: "Connect"
                         Hint {
-                            text: "Open wires this machine: Logos Storage (Codex) for blobs, Geofabrik as the source, and a local cache directory."
+                            text: "Connect Wallez above and the registrar fills itself. Storage is found automatically: your local node when it answers, otherwise the public read-only node for downloads. Endpoints live in advanced settings."
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            visible: root.storageMessage.length > 0
+                            text: root.storageMessage
+                            font.family: root.fSans
+                            font.pixelSize: 12
+                            color: root.storageReach === "fail" ? root.cWarn : root.cMuted
+                            wrapMode: Text.Wrap
                         }
                         GridLayout {
                             columns: 2
@@ -2685,61 +2897,11 @@ Item {
                             columnSpacing: 16
                             rowSpacing: 12
                             FieldCell {
-                                label: "STORAGE (CODEX) URL"
-                                info: "The Logos Storage node that holds hosted map blobs (by content ID). Your local node runs inside Basecamp; point here at a remote node (e.g. a teammate's) to share data. The dot turns green when the node answers."
-                                // The dot is the open result: green = the
-                                // storage node answered, red = it did not.
-                                dot: root.storageReach === "ok" ? "ok"
-                                   : (root.storageReach === "fail" ? "down" : "")
-                                caption: (storageUrl.text.length === 0
-                                          || storageUrl.text === "http://127.0.0.1:8080")
-                                         ? "Your local Logos Storage node - leave as-is unless you're pointing at a remote one."
-                                         : ""
-                                PersistField { id: storageUrl; text: "http://127.0.0.1:8080" }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-                                    SButton {
-                                        text: "probe"
-                                        tip: "Store + fetch a tiny blob through this storage node now - reports reachable/unreachable + latency so you know before a multi-GB fetch whether the node is up."
-                                        onClicked: root.call("probe_storage", {})
-                                    }
-                                    SButton {
-                                        text: "localhost"
-                                        tip: "Point at the standard local Codex node."
-                                        onClicked: { storageUrl.text = "http://127.0.0.1:8080"; storageUrl.showSaved() }
-                                    }
-                                    SButton {
-                                        text: "custom..."
-                                        tip: "Clear the field to paste a remote node URL."
-                                        onClicked: { storageUrl.text = ""; storageUrl.showSaved() }
-                                    }
-                                }
-                            }
-                            FieldCell {
-                                label: "GEOFABRIK BASE URL"
-                                info: "Where raw map data downloads from. Geofabrik is the public source of OpenStreetMap regional extracts. Change only if you're using a mirror."
-                                caption: (geofabrikUrl.text.length === 0
-                                          || geofabrikUrl.text === "https://download.geofabrik.de")
-                                         ? "Where map data downloads from. The default is the public source."
-                                         : ""
-                                PersistField { id: geofabrikUrl; text: "https://download.geofabrik.de" }
-                            }
-                            FieldCell {
-                                label: "CACHE DIR"
-                                info: "The local folder that holds your downloaded .osm.pbf files and catalog.json (the list of regions this machine has hosted/imported). Each machine keeps its own catalog."
-                                caption: (cacheDir.text.length === 0
-                                          || cacheDir.text === "osm-cache")
-                                         ? "Where downloaded map files are kept on disk."
-                                         : ""
-                                PersistField { id: cacheDir; text: "osm-cache" }
-                            }
-                            FieldCell {
                                 label: "REGISTRAR (HEX, 32B)"
-                                info: "A registrar is the public ID of the account that files registrations - anyone can be one. The app never sees private keys: it builds the transaction, your wallet signs it."
+                                info: "A registrar is the public ID of the account that files registrations - anyone can be one. The app never sees private keys: it builds the transaction, your wallet approves and signs it."
                                 caption: {
                                     if (root.walletConnected)
-                                        return "From your connected Wallez account (" + root.shortAddress(root.walletAddress) + "). Registration signing still uses the app wallet for now, so keep that wallet on the same account."
+                                        return "From your connected Wallez account (" + root.shortAddress(root.walletAddress) + "). Anchoring asks Wallez to approve each registration."
                                     const t = registrar.text.trim()
                                     if (t.length === 0)
                                         return "Connect Wallez above to fill this from your wallet account, or paste an account ID (64 hex characters) from your wallet app."
@@ -2769,6 +2931,81 @@ Item {
                                     tip: "Generate a new LEZ wallet or import one from a recovery phrase. A wallet holds the account that signs your region registrations on-chain."
                                     onClicked: walletPopup.open()
                                 }
+                            }
+                            FieldCell {
+                                label: "CACHE DIR"
+                                info: "The local folder that holds your downloaded .osm.pbf files and catalog.json (the list of regions this machine has hosted/imported). Each machine keeps its own catalog."
+                                caption: (cacheDir.text.length === 0
+                                          || cacheDir.text === "osm-cache")
+                                         ? "Where downloaded map files are kept on disk."
+                                         : ""
+                                PersistField { id: cacheDir; text: "osm-cache" }
+                            }
+                        }
+                        SButton {
+                            text: root.showAdvanced ? "Hide advanced settings" : "Advanced settings"
+                            tip: "Storage, public-node, faucet, and Geofabrik endpoints. Most people never need these: storage is detected automatically."
+                            onClicked: root.showAdvanced = !root.showAdvanced
+                        }
+                        GridLayout {
+                            columns: 2
+                            Layout.fillWidth: true
+                            columnSpacing: 16
+                            rowSpacing: 12
+                            visible: root.showAdvanced
+                            FieldCell {
+                                label: "STORAGE (CODEX) URL"
+                                info: "Leave empty to auto-detect: your local Logos Storage node when it answers, otherwise the public node for reads. Set a URL only to pin a specific node."
+                                dot: root.storageReach === "ok" ? "ok"
+                                   : (root.storageReach === "fail" ? "down" : "")
+                                caption: storageUrl.text.length === 0
+                                         ? "Empty = auto-detect local node, then public fallback."
+                                         : "Pinned endpoint; clear it to return to auto-detect."
+                                PersistField { id: storageUrl; text: "" }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    SButton {
+                                        text: "probe"
+                                        tip: "Check storage now: detects the local node or public fallback and, when a writable node answers, stores and reads back a tiny test blob."
+                                        onClicked: root.call("probe_storage", {})
+                                    }
+                                    SButton {
+                                        text: "auto-detect"
+                                        tip: "Clear the pinned endpoint and detect storage automatically."
+                                        onClicked: { storageUrl.text = ""; storageUrl.showSaved() }
+                                    }
+                                }
+                            }
+                            FieldCell {
+                                label: "PUBLIC STORAGE URL"
+                                info: "Read-only public Logos Storage endpoint used for downloads when no local node answers. Hosting still stores bytes on your own node."
+                                caption: publicStorageUrl.text.length === 0
+                                         ? "Not configured yet; reads need your local node."
+                                         : "Reads fall back here when no local node answers."
+                                PersistField { id: publicStorageUrl; text: "" }
+                            }
+                            FieldCell {
+                                label: "FAUCET URL"
+                                info: "Registrar top-up service. It pays one small claim per account per day while the balance is low. The faucet wallet lives in the service, never in this app."
+                                caption: faucetUrl.text.length === 0
+                                         ? "Not configured yet."
+                                         : ""
+                                PersistField { id: faucetUrl; text: "" }
+                                SButton {
+                                    text: "check faucet"
+                                    tip: "Ask the faucet service whether it can pay claims right now."
+                                    onClicked: root.call("faucet_status", {})
+                                }
+                            }
+                            FieldCell {
+                                label: "GEOFABRIK BASE URL"
+                                info: "Where raw map data downloads from. Geofabrik is the public source of OpenStreetMap regional extracts. Change only if you're using a mirror."
+                                caption: (geofabrikUrl.text.length === 0
+                                          || geofabrikUrl.text === "https://download.geofabrik.de")
+                                         ? "Where map data downloads from. The default is the public source."
+                                         : ""
+                                PersistField { id: geofabrikUrl; text: "https://download.geofabrik.de" }
                             }
                         }
                         RowLayout {
@@ -2907,11 +3144,11 @@ Item {
                     }
 
                     // Finish on-chain: a fetch puts bytes on your device +
-                    // storage node, NOT on the chain. The registration
-                    // transaction needs a wallet that signs LEZ txs — the app
-                    // never holds keys. This card surfaces the exact CLI
-                    // command per fetched-but-unregistered region, the wallet
-                    // install guide, and a one-click registry re-check.
+                    // storage node, NOT on the chain. Anchoring records
+                    // the mirror in the registry: Wallez approval when
+                    // connected, the embedded app wallet otherwise. One
+                    // batch transaction per 24 regions, verified by
+                    // reading the registry back.
                     Rectangle {
                         Layout.fillWidth: true
                         visible: root.lastRunPending.length > 0
@@ -2939,7 +3176,9 @@ Item {
                             }
                             Text {
                                 Layout.fillWidth: true
-                                text: "Fetching stores bytes on your device + storage node - it does NOT put them on the chain. To also record a region on-chain (optional, only if you're mirroring it), sign a registration tx with your LEZ wallet and re-check. Otherwise dismiss this - your fetched bytes are ready to use."
+                                text: root.walletConnected
+                                      ? "Fetching stored the bytes on your device and storage node. Anchor them to record your mirror in the on-chain registry: Wallez will ask you to approve the registration. Dismiss if you only wanted the files."
+                                      : "Fetching stored the bytes on your device and storage node. Anchor them to record your mirror in the on-chain registry with the app wallet, or connect Wallez above to approve there instead. Dismiss if you only wanted the files."
                                 font.family: root.fSans
                                 font.pixelSize: 11
                                 color: root.cMuted
@@ -2947,80 +3186,40 @@ Item {
                                 lineHeight: 1.4
                                 lineHeightMode: Text.ProportionalHeight
                             }
-                            Repeater {
-                                model: root.lastRunPending
-                                delegate: RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 8
-                                    // Selectable mono field so the user can
-                                    // select+copy the exact command (no
-                                    // clipboard bridge exposed by the plugin).
-                                    TextField {
-                                        Layout.fillWidth: true
-                                        readOnly: true
-                                        selectByMouse: true
-                                        font.family: root.fMono
-                                        font.pixelSize: 11
-                                        color: root.cTan
-                                        text: "osm register " + modelData
-                                              + " --registrar "
-                                              + (registrar.text.trim().length === 64
-                                                 ? registrar.text.trim()
-                                                 : "<64-hex>")
-                                        background: Item {}
-                                    }
-                                }
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.lastRunPending.join(", ")
+                                font.family: root.fMono
+                                font.pixelSize: 11
+                                color: root.cTan
+                                wrapMode: Text.Wrap
                             }
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 12
-                                // Styled as a link but driven by a MouseArea so
-                                // the whole label is the hit target — RichText
-                                // <a> hit-testing is finicky and the link wasn't
-                                // clickable. Underlined info-blue + hand cursor.
-                                Text {
-                                    id: walletLink
-                                    text: "How to install the LEZ wallet"
-                                    font.family: root.fSans
-                                    font.pixelSize: 11
-                                    font.underline: true
-                                    color: walletMA.containsMouse ? root.cInfoHi : root.cInfo
-                                    Behavior on color { ColorAnimation { duration: 120 } }
-                                    MouseArea {
-                                        id: walletMA
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: Qt.openUrlExternally(
-                                            "https://docs.logos.co/lez/get-started/run-lez-wallet-via-cli")
-                                    }
-                                }
                                 Item { Layout.fillWidth: true }
                                 SButton {
                                     text: "re-check registry"
-                                    tip: "Re-reads the on-chain registry for the regions you just fetched but haven't registered yet - confirms whether the wallet's sign+submit went through."
+                                    tip: "Re-reads the on-chain registry for these regions."
                                     onClicked: root.call("lookup_bulk", {
                                         regions: root.lastRunPending.join(",")
                                     })
                                 }
                                 SButton {
                                     text: "dismiss"
-                                    tip: "Hide this card - the fetched regions stay on your device + storage node. Reopen it by fetching again."
+                                    tip: "Hide this card - the fetched regions stay on your device + storage node."
                                     onClicked: root.lastRunPending = []
                                 }
-                                SButton {
-                                    text: "Sign all on-chain"
-                                    tip: "Opens your LEZ wallet (~/.logos-osm/wallet/) and signs + submits a registration tx for each fetched-but-unregistered region. The wallet must already exist (run create_wallet first)."
-                                    visible: root.lastRunPending.length > 0
-                                          && registrar.text.trim().length > 0
-                                    onClicked: {
-                                        for (let i = 0; i < root.lastRunPending.length; i++)
-                                            root.call("sign_tx", {
-                                                region: root.lastRunPending[i],
-                                                registrar_hex: registrar.text.trim(),
-                                                job: true
-                                            })
-                                    }
+                                PButton {
+                                    text: root.walletConnected ? "Anchor in Wallez" : "Anchor with app wallet"
+                                    tip: root.walletConnected
+                                         ? "Builds the registration and asks Wallez to approve it. Your keys stay in Wallez."
+                                         : "Signs the registration with the embedded app wallet (~/.logos-osm/wallet/). Connect Wallez to approve there instead."
+                                    enabled: root.lastRunPending.length > 0
+                                             && registrar.text.trim().length === 64
+                                             && root.anchorCurrent === null
+                                    opacity: enabled ? 1.0 : 0.4
+                                    onClicked: root.startAnchoring(root.lastRunPending.slice())
                                 }
                             }
                         }

@@ -75,6 +75,11 @@ jobs:
         # crate has no lib target).
         run: cargo test --workspace --lib --bins --exclude osm-guest-builder
 
+      - name: QML journey logic (headless)
+        # Connect/registrar fill, anchoring path + chunking, plain
+        # errors, one status line. The GUI click-through is manual.
+        run: node tests/qml/journey.test.mjs
+
       - name: Hermetic off-chain lifecycle (fixture Geofabrik + in-memory storage)
         # discover -> host (verify MD5) -> store -> registration tx -> fetch
         # -> verify -> import -> update check -> tamper rejection, with zero
