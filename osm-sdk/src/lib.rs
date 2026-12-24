@@ -54,4 +54,4 @@ pub mod storage;
 pub mod verify;
 
 pub use osm::{BulkHostReport, HostedSnapshot, ImportSummary, OsmClient, UpdateStatus};
-pub use progress::{JobProgress, Phase, Progress};
+pub use progress::{is_cancelled, Cancelled, JobProgress, Phase, Progress};

@@ -191,7 +191,7 @@ struct JobState {
     id: String,
     op: String,
     label: String,
-    /// "running" | "done" | "error"
+    /// "running" | "cancelling" | "cancelled" | "done" | "error"
     state: String,
     started_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -222,11 +222,42 @@ fn job_now() -> u64 {
 /// duplicate so at most one long job (host OR fetch) runs per module
 /// process — also keeps a single download stream against Geofabrik/storage.
 fn running_long_job() -> Option<String> {
+    // "cancelling" still holds the slot: it frees only when the worker
+    // has actually stopped and the job reaches "cancelled".
     JOBS.lock()
         .unwrap()
         .iter()
-        .find(|j| j.state == "running" && (j.op == "host" || j.op == "fetch"))
+        .find(|j| {
+            (j.state == "running" || j.state == "cancelling")
+                && (j.op == "host" || j.op == "fetch")
+        })
         .map(|j| j.id.clone())
+}
+
+/// Request cancellation of one running job. Sets the cooperative cancel
+/// flag the streaming loops poll; the job moves running -> cancelling ->
+/// cancelled (terminal, set by the worker thread when it unwinds).
+/// Returns the state after the request, or None for an unknown id.
+fn request_cancel(id: &str) -> Option<String> {
+    let mut g = JOBS.lock().unwrap();
+    let j = g.iter_mut().find(|j| j.id == id)?;
+    if j.state == "running" {
+        if let Some(p) = &j.progress {
+            p.cancel();
+        }
+        j.state = "cancelling".to_string();
+    }
+    Some(j.state.clone())
+}
+
+fn op_cancel_job(args: &Value) -> *mut c_char {
+    let Some(id) = str_arg(args, "job_id") else {
+        return err("cancel_job requires job_id");
+    };
+    match request_cancel(&id) {
+        Some(state) => ok(json!({ "job_id": id, "state": state })),
+        None => err(format!("unknown job {id}")),
+    }
 }
 
 /// Register a job, spawn its work, and return the job id. The closure runs
@@ -243,6 +274,7 @@ where
     F: FnOnce() -> Result<Value, String> + Send + 'static,
 {
     let id = format!("job-{}", JOB_SEQ.fetch_add(1, Ordering::Relaxed));
+    let cancel_cell = progress.clone();
     {
         let mut g = JOBS.lock().unwrap();
         // Keep the registry bounded: at most 12 finished jobs, oldest first.
@@ -276,7 +308,16 @@ where
             .unwrap_or_else(|p| Err(format!("job panicked: {p:?}")));
         if let Ok(mut g) = JOBS.lock() {
             if let Some(j) = g.iter_mut().find(|j| j.id == done_id) {
-                match outcome {
+                // Cancellation wins over the outcome: a worker that was
+                // asked to stop reports "cancelled" even if its last
+                // checkpoint raced with completion.
+                if cancel_cell.as_ref().is_some_and(|p| p.is_cancelled())
+                    || j.state == "cancelling"
+                {
+                    j.state = "cancelled".to_string();
+                    j.error = Some("cancelled by user".to_string());
+                    j.result = None;
+                } else match outcome {
                     Ok(v) => {
                         j.state = "done".to_string();
                         j.result = Some(v);
@@ -415,6 +456,12 @@ impl Storage for AnyStorage {
 fn client(st: &AppState) -> OsmClient<AnyStorage> {
     let storage = if st.memory {
         AnyStorage::Memory(MemoryStorage::new())
+    } else if configured_storage_url(st).is_some() {
+        // An explicit advanced-settings endpoint is pinned: reads must
+        // not silently fall back to the public node, or pointing
+        // storage_url at a dead endpoint still "works" via public and
+        // the override looks ignored.
+        AnyStorage::Codex(CodexStorage::new(primary_storage_url(st)))
     } else if st.public_storage_url.trim().is_empty() {
         AnyStorage::Codex(CodexStorage::new(primary_storage_url(st)))
     } else {
@@ -424,6 +471,17 @@ fn client(st: &AppState) -> OsmClient<AnyStorage> {
         ))
     };
     OsmClient::new(storage, &st.cache_dir).with_geofabrik_base(&st.geofabrik_url)
+}
+
+/// The user's pinned advanced-settings endpoint, when they set one.
+/// Empty and the standard local URL both mean auto-detect.
+fn configured_storage_url(st: &AppState) -> Option<String> {
+    let url = st.storage_url.trim().trim_end_matches('/');
+    if url.is_empty() || url == LOCAL_STORAGE_URL {
+        None
+    } else {
+        Some(url.to_string())
+    }
 }
 
 /// The configured storage endpoint, or the standard local one when the
@@ -463,7 +521,12 @@ async fn client_detected(st: &AppState) -> (OsmClient<AnyStorage>, StorageDetect
         .write_url
         .clone()
         .unwrap_or_else(|| detection.read_url.clone());
-    let fallback = public.map(CodexStorage::new);
+    // Pinned endpoint: no public fallback (see client()).
+    let fallback = if detection.source == crate::storage::StorageSource::Configured {
+        None
+    } else {
+        public.map(CodexStorage::new)
+    };
     let storage = AnyStorage::Fallback(FallbackStorage::new(CodexStorage::new(primary), fallback));
     (
         OsmClient::new(storage, &st.cache_dir).with_geofabrik_base(&st.geofabrik_url),
@@ -721,6 +784,7 @@ fn dispatch_op(name: &str, args: &Value) -> *mut c_char {
         }
         "sizes" => op_sizes(args),
         "job_status" => op_job_status(args),
+        "cancel_job" => op_cancel_job(args),
         "discover" => op_discover(args),
         "host" => op_host(args),
         "host_bulk" => op_host_bulk(args),
@@ -761,20 +825,28 @@ fn dispatch_op(name: &str, args: &Value) -> *mut c_char {
                 })
                 .collect::<Vec<_>>())
         }),
-        // Drop every RUNNING job from the registry. The worker threads can't
-        // be killed mid-download (std::thread, no cancel token), but removing
-        // the job from the table means: (a) running_long_job() returns None so
-        // a new host/fetch can start immediately, and (b) when the orphaned
-        // thread finishes it finds its id gone and silently discards the
-        // result. From the UI's view the cleared task has stopped.
+        // Cancel every running job for real: set each job's cooperative
+        // cancel flag, which the download/store streams poll per chunk
+        // (and on a timer while stalled) and which is checked before
+        // import/catalog writes. Jobs stay in the registry as
+        // "cancelling" until their worker unwinds to "cancelled", and
+        // the long-job slot frees only then — a new host/fetch started
+        // in between is refused, never run concurrently with a dying
+        // download writing the same cache file.
         "clear_jobs" => {
-            let mut dropped = 0;
+            let mut cancelling = 0;
             if let Ok(mut g) = JOBS.lock() {
-                let before = g.len();
-                g.retain(|j| j.state != "running");
-                dropped = before - g.len();
+                for j in g.iter_mut() {
+                    if j.state == "running" {
+                        if let Some(p) = &j.progress {
+                            p.cancel();
+                        }
+                        j.state = "cancelling".to_string();
+                        cancelling += 1;
+                    }
+                }
             }
-            ok(json!({ "cleared": dropped }))
+            ok(json!({ "cleared": cancelling, "cancelling": cancelling }))
         }
         other => err(format!("unknown op: {other}")),
     }
@@ -951,7 +1023,7 @@ fn op_host(args: &Value) -> *mut c_char {
         // most one download/stream is in flight.
         if let Some(existing) = running_long_job() {
             return err(format!(
-                "a long job is already running ({existing}); wait for it to finish, or clear tasks to stop it and start a new one"
+                "a long job is already running ({existing}); wait for it to finish, or cancel it (cancel_job / clear tasks) and start a new one once it stops"
             ));
         }
         let job_region = region.clone();
@@ -971,6 +1043,9 @@ fn op_host(args: &Value) -> *mut c_char {
                 let c = c.with_progress(p_for_closure);
                 let snap = rt()
                     .block_on(c.host_region(&job_region))
+                    .map_err(|e| format!("host {job_region}: {e:#}"))?;
+                p_for_closure
+                    .check()
                     .map_err(|e| format!("host {job_region}: {e:#}"))?;
                 c.catalog_record_hosted(&snap)
                     .map_err(|e| format!("catalog: {e:#}"))?;
@@ -1286,7 +1361,7 @@ fn op_fetch(args: &Value) -> *mut c_char {
         // One long job at a time — same rationale as op_host's guard.
         if let Some(existing) = running_long_job() {
             return err(format!(
-                "a long job is already running ({existing}); wait for it to finish, or clear tasks to stop it and start a new one"
+                "a long job is already running ({existing}); wait for it to finish, or cancel it (cancel_job / clear tasks) and start a new one once it stops"
             ));
         }
         let (jr, jc, jm) = (region.clone(), cid.clone(), checksum);
@@ -2501,5 +2576,45 @@ mod tests {
         for region in ["germany", "france", "kenya"] {
             assert!(cached.contains_key(region), "missing {region}: {cached:?}");
         }
+    }
+
+    #[test]
+    fn cancel_job_unknown_and_clear_jobs_shape() {
+        let r = invoke("cancel_job", &json!({ "job_id": "job-999999" }));
+        assert_eq!(r["ok"], json!(false), "{r}");
+        assert!(r["error"].as_str().unwrap().contains("unknown job"), "{r}");
+        let r = invoke("cancel_job", &json!({}));
+        assert_eq!(r["ok"], json!(false), "{r}");
+    }
+
+    #[test]
+    fn pinned_storage_url_does_not_fall_back_to_public() {
+        // Aura's repro: relaunch with storage_url at a dead endpoint;
+        // fetch must fail against that endpoint, not silently succeed
+        // via the public read fallback with source "storage".
+        let (state, cache) = fresh_state();
+        let r = invoke(
+            "open",
+            &json!({
+                "state_path": state, "cache_dir": cache,
+                "storage_url": "http://127.0.0.1:9",
+                "public_storage_url": "http://103.45.247.114:8082",
+                "session": "pinned-storage-test",
+            }),
+        );
+        assert_eq!(r["ok"], json!(true), "{r}");
+        assert_eq!(r["result"]["storage_url"], json!("http://127.0.0.1:9"));
+        let r = invoke(
+            "fetch",
+            &json!({
+                "region": "thailand", "cid": "zDvZRwzmFakeCidForPinnedTest",
+                "md5_hex": "00000000000000000000000000000000",
+                "storage_only": true, "session": "pinned-storage-test",
+            }),
+        );
+        assert_eq!(r["ok"], json!(false), "{r}");
+        let e = r["error"].as_str().unwrap();
+        assert!(e.contains("127.0.0.1:9"), "{e}");
+        assert!(!e.contains("103.45.247.114"), "{e}");
     }
 }

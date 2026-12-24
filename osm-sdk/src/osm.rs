@@ -148,6 +148,8 @@ pub struct OsmClient<S: Storage> {
     geofabrik: GeofabrikClient,
     storage: S,
     cache_dir: PathBuf,
+    /// Job progress/cancel cell when running as a background job.
+    progress: Option<crate::progress::Progress>,
 }
 
 impl<S: Storage> OsmClient<S> {
@@ -157,6 +159,7 @@ impl<S: Storage> OsmClient<S> {
             geofabrik: GeofabrikClient::new(),
             storage,
             cache_dir: cache_dir.into(),
+            progress: None,
         }
     }
 
@@ -173,8 +176,18 @@ impl<S: Storage> OsmClient<S> {
     pub fn with_progress(self, p: crate::progress::Progress) -> Self {
         Self {
             geofabrik: self.geofabrik.with_progress(p.clone()),
-            storage: self.storage.with_progress(p),
+            storage: self.storage.with_progress(p.clone()),
             cache_dir: self.cache_dir,
+            progress: Some(p),
+        }
+    }
+
+    /// Cancellation checkpoint between phases (before storing, before
+    /// import/catalog writes). Streaming loops poll the same flag.
+    fn check_cancel(&self) -> Result<()> {
+        match &self.progress {
+            Some(p) => p.check(),
+            None => Ok(()),
         }
     }
 
@@ -231,6 +244,7 @@ impl<S: Storage> OsmClient<S> {
             hex::encode(outcome.md5),
             hex::encode(published.checksum)
         );
+        self.check_cancel()?;
         let stored = self
             .storage
             .put_file(&dest)
@@ -305,6 +319,9 @@ impl<S: Storage> OsmClient<S> {
                 });
             }
             Err(e) => {
+                if crate::progress::is_cancelled(&e) {
+                    return Err(e);
+                }
                 anyhow::ensure!(
                     !storage_only,
                     "storage-only fetch for {region} failed (cid {cid}): {e:#}"
@@ -334,6 +351,7 @@ impl<S: Storage> OsmClient<S> {
     /// and catalogs the extract; feeding a renderer/database (osm2pgsql,
     /// osmium…) is downstream tooling that consumes the same file.
     pub async fn import_local(&self, region: &str, pbf: &Path) -> Result<ImportSummary> {
+        self.check_cancel()?;
         anyhow::ensure!(
             by_path(region).is_some(),
             "{region} is not in the predefined region set"
@@ -737,5 +755,66 @@ mod tests {
         assert_eq!(out.source, FetchSource::Geofabrik);
         assert_eq!(out.source.as_str(), "geofabrik");
         assert_eq!(out.download.md5, checksum);
+    }
+
+    #[tokio::test]
+    async fn cancel_mid_download_stops_cleans_up_and_skips_import() {
+        use std::io::{Read, Write};
+        let dir = tempfile::tempdir().unwrap();
+        // Slow-drip fixture: headers + a first chunk, then a byte every
+        // 100ms for far longer than the test. Content-Length promises
+        // a large region, so only cancellation can end this download.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 100000000\r\nConnection: close\r\n\r\n",
+                );
+                let _ = stream.write_all(&[7u8; 65536]);
+                let _ = stream.flush();
+                for _ in 0..600 {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    if stream.write_all(&[7u8; 1024]).is_err() {
+                        break;
+                    }
+                    let _ = stream.flush();
+                }
+            }
+        });
+        let progress = crate::progress::JobProgress::new();
+        let c = client(dir.path())
+            .with_geofabrik_base(format!("http://{addr}/"))
+            .with_progress(progress.clone());
+        // Empty memory storage => Geofabrik fallback download, job-style.
+        let job = tokio::spawn(async move {
+            let out = c
+                .fetch_snapshot("kenya", "missing-cid", &[0u8; 16], false)
+                .await?;
+            // The FFI fetch job imports only after a successful fetch;
+            // a cancelled fetch must never reach this.
+            c.import_local("kenya", &out.download.path).await?;
+            anyhow::Ok(())
+        });
+        // Wait until bytes are actually flowing, then cancel.
+        for _ in 0..100 {
+            if progress.snapshot().1 > 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(progress.snapshot().1 > 0, "download never started");
+        progress.cancel();
+        let err = tokio::time::timeout(std::time::Duration::from_secs(5), job)
+            .await
+            .expect("cancelled job did not stop")
+            .unwrap()
+            .unwrap_err();
+        assert!(crate::progress::is_cancelled(&err), "{err:#}");
+        // Partial file cleaned up, nothing imported/cataloged.
+        assert!(!dir.path().join("kenya-latest.osm.pbf").exists());
+        assert!(client(dir.path()).catalog().is_empty());
     }
 }
