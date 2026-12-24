@@ -966,7 +966,7 @@ Item {
         const j = r.result
         const entry = root.jobPolls[j.id]
         if (!entry) return
-        if (j.state === "running") {
+        if (j.state === "running" || j.state === "cancelling") {
             // Live progress tick: update the row's summary (state stays
             // "running" so the elapsed timer keeps going).
             if (j.progress) {
@@ -987,6 +987,9 @@ Item {
                 summary: root.taskSummary(j.op, { ok: true, result: j.result }, task)
             })
             if (entry.host) root.onHostJobDone(j.result || {})
+        } else if (j.state === "cancelled") {
+            if (task) root.updateTask(task.id, { state: "error", summary: "cancelled" })
+            if (entry.host) root.onHostJobError("cancelled")
         } else {
             if (task) root.updateTask(task.id, { state: "error", summary: root.plainError(j.error) })
             if (entry.host) root.onHostJobError(j.error || "fetch failed")
@@ -1076,11 +1079,11 @@ Item {
         root.tasks = []
         if (root.sizesLoading) root.sizesLoading = false
         if (root.discoverState === "pending") root.discoverState = "ok"
-        // ...and stop the SERVER side too: clear_jobs drops every running
-        // job from the core's registry, so a cleared fetch/host actually
-        // stops being tracked (its result is discarded when the orphaned
-        // worker finishes) and a new identical action can start right
-        // away instead of hitting the "already running" refusal.
+        // ...and stop the SERVER side too: clear_jobs cancels every
+        // running job for real (cooperative cancel flag polled by the
+        // download/store streams, checked before import). The worker
+        // unwinds to "cancelled", partial files are cleaned up, and
+        // the long-job slot frees once it has actually stopped.
         // Direct invokeOp, not call(): bookkeeping, not a tracked task.
         if (root.bk) root.bk.invokeOp("clear_jobs", JSON.stringify({}))
     }

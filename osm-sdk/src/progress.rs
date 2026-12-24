@@ -10,7 +10,7 @@
 //! without one (the default), so nothing here is on the hot path of a
 //! non-instrumented run.
 
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
 /// Coarse lifecycle phase of a host job, surfaced to the UI as a label.
@@ -54,11 +54,34 @@ pub fn phase_label(phase: u8) -> &'static str {
 
 /// A shared, lock-free progress cell. `done`/`total` are bytes; `total` is `0`
 /// when unknown (e.g. a chunked transfer with no `Content-Length`).
+/// Typed cancellation error. Streaming loops return this (wrapped in
+/// `anyhow`) so callers can tell "user cancelled" apart from a transport
+/// failure — a cancelled storage fetch must never fall back to Geofabrik,
+/// and a cancelled download must never be retried.
+#[derive(Debug)]
+pub struct Cancelled;
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "job cancelled")
+    }
+}
+impl std::error::Error for Cancelled {}
+
+/// True when `e` (or anything in its context chain) is a cancellation.
+#[must_use]
+pub fn is_cancelled(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<Cancelled>().is_some())
+}
+
 #[derive(Default, Debug)]
 pub struct JobProgress {
     phase: AtomicU8,
     done: AtomicU64,
     total: AtomicU64,
+    /// Cooperative cancel flag: set by the `cancel_job`/`clear_jobs` ops,
+    /// polled by every streaming loop (per chunk, and on a short timer
+    /// while a chunk is awaited) and before import/catalog steps.
+    cancelled: AtomicBool,
 }
 
 impl JobProgress {
@@ -74,6 +97,24 @@ impl JobProgress {
     /// Add `n` bytes to the running counter. Cheap: a relaxed atomic store.
     pub fn add(&self, n: u64) {
         self.done.fetch_add(n, Ordering::Relaxed);
+    }
+    /// Request cancellation. Idempotent; the worker observes it at its
+    /// next checkpoint and unwinds, cleaning up any partial file.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+    /// Has cancellation been requested?
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+    /// Checkpoint: `Err(Cancelled)` once cancellation was requested.
+    pub fn check(&self) -> anyhow::Result<()> {
+        if self.is_cancelled() {
+            Err(Cancelled.into())
+        } else {
+            Ok(())
+        }
     }
     /// Read everything at once for a status snapshot.
     pub fn snapshot(&self) -> (u8, u64, u64) {

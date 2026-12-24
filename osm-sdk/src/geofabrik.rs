@@ -459,7 +459,30 @@ impl GeofabrikClient {
             let mut writer = tokio::io::BufWriter::with_capacity(1 << 20, file);
             let mut stream = resp.bytes_stream();
             let mut last_report = 0u64;
-            while let Some(chunk) = stream.next().await {
+            loop {
+                // Poll the cancel flag on a short timer while awaiting a
+                // chunk, so a stalled server cannot hold a cancelled job.
+                let next = match &self.progress {
+                    Some(p) => {
+                        let mut tick = tokio::time::interval(std::time::Duration::from_millis(200));
+                        loop {
+                            tokio::select! {
+                                c = stream.next() => break c,
+                                _ = tick.tick() => {
+                                    if p.is_cancelled() {
+                                        drop(writer);
+                                        let _ = tokio::fs::remove_file(dest).await;
+                                        return Err(RetryErr::Fatal(
+                                            crate::progress::Cancelled.into(),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    None => stream.next().await,
+                };
+                let Some(chunk) = next else { break };
                 let chunk: Bytes =
                     chunk.map_err(|e| RetryErr::Transient(anyhow::anyhow!("stream {url}: {e}")))?;
                 hasher.update(&chunk);
