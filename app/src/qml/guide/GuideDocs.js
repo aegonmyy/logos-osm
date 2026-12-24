@@ -53,15 +53,23 @@ A registrar is the public account ID that files registrations — an
 address, 64 hex characters. Anyone can be one; filing is permissionless
 and the registry keeps every distinct registrar a region gathers
 (adoption likes three or more). The registrar signs the registration
-transaction with their wallet; this app builds the transaction and hands
-it over for signing. It never sees a private key.
+transaction with their wallet. With Wallez connected, this app builds
+the transaction and hands it over for signing; it never sees a Wallez
+private key. With the built-in app wallet, the keys live in a wallet
+file on this device and the app signs itself.
 
-## Why the wallet signs and the app never sees keys
+## Why Wallez signs, and how the app wallet differs
 
-The rule that keeps the system safe: the app assembles *what* should be
-registered, and the wallet decides *whether* to sign it. Your keys stay
-in the wallet app, in whatever storage it keeps them in. A bug in this
-module can produce a wrong transaction; it cannot produce a signature.`
+With Wallez, the app assembles *what* should be registered, and Wallez
+decides *whether* to sign it. Your keys stay in Wallez, in whatever
+storage it keeps them in. A bug in this module can produce a wrong
+transaction; it cannot produce a Wallez signature.
+
+The built-in app wallet is the convenient fallback: no install, no
+approval step, and the app holds the keys in ~/.logos-osm/wallet/ on
+this device. It is a testnet convenience wallet with no password you
+choose yet, so anyone who can read this device's files could use it.
+Do not put anything of real value in it.`
 
 },
     "wallet": {
@@ -105,6 +113,13 @@ phrase. It is stored at ~/.logos-osm/wallet/ and signs registrations
 itself, with no approval step. Write the recovery mnemonic down: it is
 shown once and is the only way back in if the wallet file is lost.
 
+It is a testnet convenience wallet: it has no password you choose yet,
+so anyone who can read this device's files could use it. Do not put
+anything of real value in it. Importing a phrase replaces the current
+app wallet, but the old wallet folder is moved to a timestamped backup
+first, never deleted. If setup was interrupted, **Use app wallet**
+offers **Finish wallet setup** instead of starting over.
+
 ## Paying the fee: the faucet
 
 Whichever wallet you use, a brand-new registrar account starts empty.
@@ -136,7 +151,7 @@ stores bytes on your own node, so fetching to host still needs it
 running. The status line under the header says which storage answered.
 
 - **Registrar** — your account ID (64 hex characters), filled from
-  Wallez or pasted by hand.
+  Wallez, from the built-in app wallet, or pasted by hand.
 - **Cache dir** — where downloaded files stay on disk, so re-fetching and
   verifying skip the network.
 - **Advanced settings** — storage, public-node, faucet, and Geofabrik

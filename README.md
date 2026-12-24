@@ -317,7 +317,10 @@ If you prefer a GUI over the CLI, install the modules in
    - **Built-in app wallet** (no install): press **Use app wallet**
      to generate or import a wallet stored at `~/.logos-osm/wallet/`.
      It signs registrations itself. This is the path on Windows and
-     whenever Wallez is not installed.
+     whenever Wallez is not installed. It is a testnet convenience
+     wallet with no password you choose yet, so anyone who can read
+     this device's files could use it; do not put anything of real
+     value in it.
    A new registrar account starts empty either way: **Claim faucet
    top-up** in the header funds its first registration fee (one claim
    per account per day, only while the balance is low).
