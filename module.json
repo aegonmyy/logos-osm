@@ -20,7 +20,12 @@
       "metadata": "app/metadata.json",
       "main": "osm_app_plugin",
       "view": "app/src/qml/Main.qml",
-      "dependencies": ["osm"],
+      "dependencies": [
+        {
+          "name": "osm",
+          "version": ">=1.8.0"
+        }
+      ],
       "description": "Basecamp mini-app: host/registrar flow (discover, host, registration transactions) and consumer flow (fetch, verify, import, update check)."
     }
   ],

@@ -1,6 +1,6 @@
 {
   "name": "osm_app",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "description": "Basecamp app for the OpenStreetMap distribution registry: browse the region set, fetch snapshots from Geofabrik to your storage node, build LEZ registrations, restore and import",
   "type": "ui_qml",
   "category": "ui",
@@ -8,7 +8,10 @@
   "view": "qml/Main.qml",
   "icon": "src/icons/icon.png",
   "dependencies": [
-    "osm"
+    {
+      "name": "osm",
+      "version": ">=1.8.0"
+    }
   ],
   "nix": {
     "packages": {
