@@ -60,6 +60,49 @@ function anchorPath(walletConnected, registrarHex) {
     return walletConnected ? "wallez" : "embedded";
 }
 
+// Wallez availability from one probe of e_wallet_core.isInitialized.
+// The module answering at all -- true, false, locked, not set up --
+// means it is installed; only a transport failure (the host's
+// universal "Invalid response", a not-found error, a throw) means it
+// is absent. An empty answer proves nothing yet: "unknown", and the
+// caller retries / times out into unavailable.
+function wallezAvailability(raw) {
+    if (raw === true || raw === false) return "available";
+    if (typeof raw === "number") return "available";
+    if (raw === null || raw === undefined) return "unknown";
+    if (typeof raw === "object") {
+        if (raw.error) return wallezAvailability(String(raw.error));
+        return "available";
+    }
+    var e = String(raw).trim();
+    if (!e.length) return "unknown";
+    if (e === "true" || e === "false") return "available";
+    if (e.charAt(0) === "{" || e.charAt(0) === "[") {
+        try {
+            var parsed = JSON.parse(e);
+            if (parsed && parsed.error) return wallezAvailability(String(parsed.error));
+            return "available";
+        } catch (err) { /* not JSON: fall through to the string checks */ }
+    }
+    var lower = e.toLowerCase();
+    if (lower.indexOf("invalid response") !== -1
+            || lower.indexOf("e_wallet_core") !== -1
+            || lower.indexOf("not available") !== -1
+            || lower.indexOf("module not found") !== -1
+            || lower.indexOf("no such module") !== -1
+            || lower.indexOf("not installed") !== -1)
+        return "unavailable";
+    // Any other answer came from the module itself (locked, not
+    // initialized, ...): it is there, it just needs attention.
+    return "available";
+}
+
+// The one install-guidance sentence: header tooltip, guidance popup,
+// and the plain-error mapping all say the same thing.
+function wallezInstallGuidance() {
+    return "Wallez is not installed. Add the Evice catalog in Basecamp (Settings, Package Repositories: raw.githubusercontent.com/evice-labs/evice-catalog/main/logos-repo.json), install Wallez Module and Wallez, unlock it, then connect again. Or use the built-in app wallet below - no install needed.";
+}
+
 // Plain-language errors: map known opaque failures to one sentence
 // with a next step; pass readable errors through unchanged.
 function plainError(err) {
@@ -78,7 +121,7 @@ function plainError(err) {
     if (e.indexOf("e_wallet_core") !== -1 || e.indexOf("not available") !== -1
             || e.toLowerCase().indexOf("module not found") !== -1
             || e.toLowerCase().indexOf("no such module") !== -1)
-        return "Wallez is not installed. Add the Evice catalog in Basecamp (Settings, Package Repositories: raw.githubusercontent.com/evice-labs/evice-catalog/main/logos-repo.json), install Wallez Module and Wallez, unlock it, then connect again. Or use the built-in app wallet below - no install needed.";
+        return wallezInstallGuidance();
     if (e.indexOf("locked") !== -1 || e.indexOf("Locked") !== -1)
         return "Wallez is locked. Unlock it in the Wallez app, then connect again.";
     if (e.indexOf("not initialized") !== -1 || e.indexOf("Null engine") !== -1)
@@ -103,6 +146,8 @@ if (typeof module !== "undefined" && module.exports) {
         chunkRegions: chunkRegions,
         anchorPath: anchorPath,
         plainError: plainError,
+        wallezAvailability: wallezAvailability,
+        wallezInstallGuidance: wallezInstallGuidance,
         statusLine: statusLine
     };
 }

@@ -130,9 +130,65 @@ Item {
             return "Connected: " + root.shortAddress(wallet.activeAddress)
         if (wallet.isConnecting)
             return "Connecting to Wallez..."
+        if (root.wallezState === "unavailable")
+            return "Wallez not installed. Use the built-in app wallet, or install Wallez from the Evice catalog (How to install, above)."
+        if (root.wallezState === "checking")
+            return "Checking for Wallez... The built-in app wallet works either way."
         if (wallet.lastError && wallet.lastError.length)
             return root.plainWalletError(wallet.lastError)
-        return "Not connected. Connect Wallez (needs the Wallez app installed and unlocked), or use the built-in app wallet - no install needed."
+        return "Not connected. Connect Wallez (needs the Wallez app unlocked), or use the built-in app wallet - no install needed."
+    }
+
+    // Is the Wallez core module (e_wallet_core) there at all? It is an
+    // optional dependency: on Windows and Linux ARM64 it is not
+    // published, and on Linux/macOS it may simply not be installed.
+    // Until the probe answers, the header must not show an active
+    // Connect Wallez -- the app wallet is primary, and Connect only
+    // lights up once the module has answered. "checking" |
+    // "available" | "unavailable".
+    property string wallezState: "checking"
+    property int wallezProbeSeq: 0
+    readonly property bool wallezAvailable:
+        root.wallezState === "available" || wallet.isConnected || wallet.isConnecting
+
+    function probeWallez() {
+        if (wallet.isConnected || wallet.isConnecting) {
+            root.wallezState = "available"
+            return
+        }
+        if (typeof logos === "undefined"
+                || (typeof logos.callModuleAsync !== "function"
+                    && typeof logos.callModule !== "function")) {
+            root.wallezState = "unavailable"
+            return
+        }
+        const seq = ++root.wallezProbeSeq
+        // A re-probe from unavailable keeps the unavailable label: the
+        // header must not blink back to Checking every cycle.
+        if (root.wallezState !== "available" && root.wallezState !== "unavailable")
+            root.wallezState = "checking"
+        wallezProbeTimeout.restart()
+        const answer = function(raw) {
+            if (seq !== root.wallezProbeSeq) return
+            const state = Journey.wallezAvailability(raw)
+            if (state !== "unknown") {
+                root.wallezState = state
+                wallezProbeTimeout.stop()
+            }
+        }
+        try {
+            // Async first: a synchronous call to an absent module can
+            // block the UI thread for the host's full reply window.
+            if (typeof logos.callModuleAsync === "function")
+                logos.callModuleAsync("e_wallet_core", "isInitialized", [], answer)
+            else
+                answer(logos.callModule("e_wallet_core", "isInitialized", []))
+        } catch (e) {
+            if (seq === root.wallezProbeSeq) {
+                root.wallezState = "unavailable"
+                wallezProbeTimeout.stop()
+            }
+        }
     }
 
     function shortAddress(addr) {
@@ -628,6 +684,7 @@ Item {
         // Boot: NO user config — load what's saved; the open result seeds
         // the Connect fields from the state file.
         root.call("open", root.openArgs(false))
+        root.probeWallez()
     }
 
     function call(op, args, tag) {
@@ -2773,6 +2830,95 @@ Item {
         allowIdentity: false
     }
 
+    // No probe answer inside the window: treat Wallez as absent. The
+    // re-probe keeps watching, so installing Wallez while this app is
+    // open lights Connect up without a restart.
+    Timer {
+        id: wallezProbeTimeout
+        interval: 5000
+        repeat: false
+        onTriggered: {
+            if (root.wallezState === "checking")
+                root.wallezState = "unavailable"
+        }
+    }
+    Timer {
+        interval: 20000
+        repeat: true
+        running: root.wallezState === "unavailable" && !root.walletConnected
+        onTriggered: root.probeWallez()
+    }
+
+    // Install guidance for the greyed-out Connect state.
+    Popup {
+        id: wallezInstallPopup
+        anchors.centerIn: parent
+        width: Math.min(520, Math.max(320, root.width - 64))
+        padding: root.sp5
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle {
+            color: root.cSurface
+            border.color: root.cBorder
+            border.width: 1
+            radius: root.rLg
+        }
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 12
+            Text {
+                Layout.fillWidth: true
+                text: "Wallez is not installed"
+                font.family: root.fSerif
+                font.pixelSize: 18
+                color: root.cInk
+            }
+            Text {
+                Layout.fillWidth: true
+                text: Journey.wallezInstallGuidance()
+                font.family: root.fSans
+                font.pixelSize: 12
+                color: root.cMuted
+                wrapMode: Text.Wrap
+                lineHeight: 1.4
+                lineHeightMode: Text.ProportionalHeight
+            }
+            Text {
+                Layout.fillWidth: true
+                text: "On Windows and Linux ARM64, Wallez is not published yet, so the built-in app wallet is the way to sign there. This app checks again every few seconds; once Wallez is installed and unlocked, Connect Wallez lights up on its own."
+                font.family: root.fSans
+                font.pixelSize: 12
+                color: root.cMuted
+                wrapMode: Text.Wrap
+                lineHeight: 1.4
+                lineHeightMode: Text.ProportionalHeight
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                PButton {
+                    text: "Use app wallet"
+                    tip: "No Wallez install needed: generate or import a wallet inside this app. It signs registrations itself."
+                    onClicked: {
+                        wallezInstallPopup.close()
+                        walletPopup.open()
+                    }
+                }
+                SButton {
+                    text: "Check again"
+                    tip: "Probe for the Wallez module again now."
+                    onClicked: root.probeWallez()
+                }
+                Item { Layout.fillWidth: true }
+                GButton {
+                    text: "Close"
+                    onClicked: wallezInstallPopup.close()
+                }
+            }
+        }
+    }
+
     // =====================================================================
     //  Page
     // =====================================================================
@@ -3147,15 +3293,40 @@ Item {
             // the kit Provider/ConnectModal flow and renders the
             // button in the app theme: PButton yellow when
             // disconnected, connected pill + teal-outline Disconnect.
+            // Wallez present: Connect is the yellow primary.
             PButton {
-                visible: !root.walletConnected
+                visible: !root.walletConnected && root.wallezAvailable
                 text: wallet.isConnecting ? "Connecting..." : "Connect Wallez"
                 tip: "Connect your Wallez account. It becomes the registrar, and registration approvals go to Wallez."
                 enabled: !wallet.isConnecting
                 onClicked: connectModal.open()
             }
+            // Wallez absent (or not yet proven present): greyed out and
+            // labelled as such, never an active Connect that can only
+            // fail. The guidance action sits next to it because a
+            // disabled button shows no tooltip.
+            PButton {
+                visible: !root.walletConnected && !root.wallezAvailable
+                text: root.wallezState === "checking" ? "Checking Wallez..." : "Wallez not installed"
+                tip: Journey.wallezInstallGuidance()
+                enabled: false
+            }
             SButton {
-                visible: !root.walletConnected
+                visible: !root.walletConnected && root.wallezState === "unavailable"
+                text: "How to install"
+                tip: "Where to get Wallez, and what to do on platforms it is not published for."
+                onClicked: wallezInstallPopup.open()
+            }
+            // The app wallet is primary exactly when Wallez is not
+            // there to connect to.
+            PButton {
+                visible: !root.walletConnected && !root.wallezAvailable
+                text: "Use app wallet"
+                tip: "No Wallez install needed: generate or import a wallet inside this app. It signs registrations itself."
+                onClicked: walletPopup.open()
+            }
+            SButton {
+                visible: !root.walletConnected && root.wallezAvailable
                 text: "Use app wallet"
                 tip: "No Wallez install needed: generate or import a wallet inside this app. It signs registrations itself. Connect Wallez instead if you want approvals in your wallet app."
                 onClicked: walletPopup.open()
