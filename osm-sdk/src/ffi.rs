@@ -1040,7 +1040,7 @@ fn op_host(args: &Value) -> *mut c_char {
             move || {
                 let (c, detection) = rt().block_on(client_detected(&job_st));
                 require_storage_write(&detection)?;
-                let c = c.with_progress(p_for_closure);
+                let c = c.with_progress(p_for_closure.clone());
                 let snap = rt()
                     .block_on(c.host_region(&job_region))
                     .map_err(|e| format!("host {job_region}: {e:#}"))?;
