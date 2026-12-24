@@ -11,7 +11,7 @@ STAMP() { date +%s.%3N >> "$LOG"; echo "$1" >> "$LOG"; }
 O=/workspaces/workspace/logos-osm/target/release/osm
 CACHE=/home/codespace/osm-anchor/cache
 REG=bb6ebd746d972e151603f26b80675b4077cd3ec869aadd0bfb35766d6307bc27
-PROG=D3f2BijChudS9Y1BKa4XVfVbZjmkzgGzdZjQGkDz1BVt
+PROG=GUeHm9sxNucLvddwe8nbbbuzG6ZTyGkyhVFhykGmFaz3
 
 cmd() {
   STAMP "start: $1"

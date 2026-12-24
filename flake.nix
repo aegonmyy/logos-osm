@@ -12,9 +12,16 @@
       inputs.nix-bundle-lgx.url = "github:aegonmyy/nix-bundle-lgx/main";
     };
     nixpkgs.follows = "logos-module-builder/nixpkgs";
+    # WallezKit: drop-in QML wallet connector for Basecamp dApps. Pinned
+    # to an exact revision (the v3.0.0 tag predates the capability API
+    # the app configures); bundled into the app package below.
+    wallez-kit = {
+      url = "github:evice-labs/e-wallet-kit/12073b5ca6658218a6094aadc5011dd141b89196";
+      flake = false;
+    };
   };
 
-  outputs = inputs@{ self, nixpkgs, logos-module-builder, ... }:
+  outputs = inputs@{ self, nixpkgs, logos-module-builder, wallez-kit, ... }:
     let
       # Match the module-builder's own system set (lib/common.nix `systems`),
       # which adds "x86_64-windows" when logos-nix is available. The builder
@@ -72,10 +79,38 @@
         flakeInputs = inputs // { osm = osmModule; };
       };
 
+      # Bundle WallezKit into the app package QML tree so Main.qml can
+      # import "WallezKit" at runtime inside Basecamp.
+      withWallezKit = system: basePkgs:
+        let
+          buildSystem = if system == "x86_64-windows" then "x86_64-linux" else system;
+          pkgs = nixpkgs.legacyPackages.${buildSystem};
+          nix-bundle-lgx = logos-module-builder.inputs.nix-bundle-lgx;
+          nix-bundle-logos-module-install =
+            logos-module-builder.inputs.nix-bundle-logos-module-install;
+          wrapped = (pkgs.runCommand "osm_app-module" {} ''
+            cp -a ${basePkgs.default} $out
+            chmod -R u+w $out
+            rm -rf $out/lib/qml/WallezKit
+            mkdir -p $out/lib/qml/WallezKit
+            cp -r ${wallez-kit}/. $out/lib/qml/WallezKit/
+          '') // {
+            inherit (basePkgs.default) src version;
+          };
+        in
+        basePkgs // {
+          default = wrapped;
+          lgx = nix-bundle-lgx.bundlers.${system}.default wrapped;
+          lgx-portable = nix-bundle-lgx.bundlers.${system}.portable wrapped;
+          install = nix-bundle-logos-module-install.bundlers.${system}.dev wrapped;
+          install-portable =
+            nix-bundle-logos-module-install.bundlers.${system}.portable wrapped;
+        };
+
       packagesFor = system:
         let
           osmPkgs = osmModule.packages.${system} or {};
-          appPkgs = osmAppModule.packages.${system} or {};
+          appPkgs = withWallezKit system (osmAppModule.packages.${system} or {});
           consumerPkgs = osmConsumerModule.packages.${system} or {};
           prefix = tag: set:
             nixpkgs.lib.mapAttrs' (k: v: nixpkgs.lib.nameValuePair "${tag}-${k}" v) set;

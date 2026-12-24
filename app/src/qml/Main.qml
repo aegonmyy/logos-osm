@@ -7,6 +7,10 @@ import QtQuick.Layouts
 // whole qml tree, so it ships inside the .lgx (see the Guide tab).
 import "guide/GuideDocs.js" as GuideDocs
 
+// WallezKit (evice-labs/e-wallet-kit), bundled into the .lgx next to
+// this file by the flake: the wallet connector for Basecamp dApps.
+import "WallezKit"
+
 /*
  * OpenStreetMap on Logos — data-distribution control panel.
  *
@@ -31,6 +35,89 @@ Item {
     readonly property string lastErr:     bk ? bk.lastErr    : ""
 
     property int currentTab: 0
+
+    // ---- Wallez wallet connection ---------------------------------------
+    // The connected Wallez account is the registrar: its hex form fills
+    // the REGISTRAR field and persists through the same save round-trip
+    // as a hand-pasted value. Signing still runs on the existing path
+    // (the app wallet); Wallez approval for registrations is not wired
+    // yet, and the UI says so where it matters.
+    readonly property bool walletConnected: wallet.isConnected
+    readonly property string walletAddress: wallet.activeAddress
+    readonly property string walletRegistrarHex: root.base58ToHex(wallet.activeAddress)
+    readonly property string walletStatusText: {
+        if (wallet.isConnected)
+            return "Connected: " + root.shortAddress(wallet.activeAddress)
+        if (wallet.isConnecting)
+            return "Connecting to Wallez..."
+        if (wallet.lastError && wallet.lastError.length)
+            return root.plainWalletError(wallet.lastError)
+        return "Not connected. Connect Wallez to use its account as registrar, or set one up below."
+    }
+
+    function shortAddress(addr) {
+        const a = String(addr || "")
+        return a.length > 22 ? a.substring(0, 14) + "..." + a.substring(a.length - 6) : a
+    }
+
+    // Provider errors are already mostly plain language; map the
+    // host-missing case (Wallez not installed / not in Basecamp) to a
+    // sentence a first-time user can act on.
+    function plainWalletError(err) {
+        const e = String(err || "")
+        if (e.indexOf("e_wallet_core") !== -1 || e.indexOf("not available") !== -1)
+            return "Wallez is not available here. Install and open the Wallez app in Basecamp, then connect again."
+        if (e.indexOf("locked") !== -1 || e.indexOf("Locked") !== -1)
+            return "Wallez is locked. Unlock it in the Wallez app, then connect again."
+        if (e.indexOf("not initialized") !== -1 || e.indexOf("Null engine") !== -1)
+            return "Wallez is not set up yet. Open the Wallez app and finish its setup, then connect again."
+        return e
+    }
+
+    // "Public/<base58>" (or a bare base58 id) -> 64-char hex, the form
+    // the registrar field and the core expect. Returns "" for anything
+    // that is not a 32-byte base58 account id.
+    function base58ToHex(addr) {
+        let s = String(addr || "").trim()
+        const slash = s.indexOf("/")
+        if (slash !== -1) s = s.substring(slash + 1)
+        if (!s.length) return ""
+        const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+        const bytes = [0]
+        for (let i = 0; i < s.length; i++) {
+            const v = alphabet.indexOf(s[i])
+            if (v === -1) return ""
+            let carry = v
+            for (let j = 0; j < bytes.length; j++) {
+                carry += bytes[j] * 58
+                bytes[j] = carry & 0xff
+                carry >>= 8
+            }
+            while (carry > 0) {
+                bytes.push(carry & 0xff)
+                carry >>= 8
+            }
+        }
+        let leading = 0
+        while (leading < s.length && s[leading] === "1") leading++
+        while (bytes.length > 1 && bytes[bytes.length - 1] === 0) bytes.pop()
+        const out = []
+        for (let i = 0; i < leading; i++) out.push(0)
+        for (let i = bytes.length - 1; i >= 0; i--) out.push(bytes[i])
+        if (out.length !== 32) return ""
+        return out.map(b => (b < 16 ? "0" : "") + b.toString(16)).join("")
+    }
+
+    // Fill + persist the registrar from the connected account. The save
+    // re-fires `open`, whose result seeds the fields back; the open
+    // handler re-applies the connected registrar after seeding so a
+    // stale saved value never wins over the live connection.
+    function applyWalletRegistrar() {
+        const hex = root.walletRegistrarHex
+        if (!hex.length || registrar.text.trim() === hex) return
+        registrar.text = hex
+        root.saveConnectFields()
+    }
 
     // ---- Async op dispatch ----------------------------------------------
     // `bk` is a Qt RemoteObjects DYNAMIC replica: a QML method call on it
@@ -178,7 +265,7 @@ Item {
             // The registry this app talks to on the live LEZ testnet: the
             // OSM guest program deployed 2026-10-30. Always passed (app
             // identity, not a user-editable field).
-            program_account_hex: "b2fa65027d9b2540d4ac2aa4e0a38040ac03604c2201930592c547f3d65ecb43"
+            program_account_hex: "e5f426063b8c8092fecb95f6459cbe728df5879574245bcca252cb1ce5842ca0"
         }
         if (withConfig) {
             const s = storageUrl.text.trim()
@@ -874,6 +961,9 @@ Item {
                     if (r.result.geofabrik_url) geofabrikUrl.text = r.result.geofabrik_url
                     if (r.result.cache_dir) cacheDir.text = r.result.cache_dir
                     if (r.result.registrar_hex) registrar.text = r.result.registrar_hex
+                    // A live Wallez connection outranks the saved value.
+                    if (root.walletConnected && root.walletRegistrarHex.length)
+                        registrar.text = root.walletRegistrarHex
                 }
                 // A user save: flash ✓ on every field and KEEP the section
                 // open so the confirmation is visible. The auto-open folds
@@ -2104,6 +2194,31 @@ Item {
     }
 
     // =====================================================================
+    //  Wallez wallet (WallezKit provider + connect modal)
+    // =====================================================================
+
+    Provider {
+        id: wallet
+        dappName: "OpenStreetMap on Logos"
+        // Account read + propose only. No identity grants, no NFT or
+        // proof capabilities: this app needs an account to register
+        // from and, later, approvals for the transactions it builds.
+        requestedCapabilities: ["AccountRead", "AccountPropose"]
+        requestedGrants: []
+        onConnected: root.applyWalletRegistrar()
+        onAccountChanged: root.applyWalletRegistrar()
+    }
+
+    ConnectModal {
+        id: connectModal
+        provider: wallet
+        allowProof: false
+        allowNftRead: false
+        allowNftTransfer: false
+        allowIdentity: false
+    }
+
+    // =====================================================================
     //  Page
     // =====================================================================
 
@@ -2240,6 +2355,24 @@ Item {
                     ToolTip.text: root.discoverState === "error" ? root.discoverError : "Live Geofabrik cross-check - click to refresh"
                     hoverEnabled: true
                 }
+            }
+        }
+
+        // ---- Wallet connection status (plain language, always visible) ----
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+            ConnectButton {
+                provider: wallet
+                connectModal: connectModal
+            }
+            Text {
+                Layout.fillWidth: true
+                text: root.walletStatusText
+                font.family: root.fSans
+                font.pixelSize: 12
+                color: root.walletConnected ? root.cGood : root.cMuted
+                elide: Text.ElideRight
             }
         }
 
@@ -2605,9 +2738,11 @@ Item {
                                 label: "REGISTRAR (HEX, 32B)"
                                 info: "A registrar is the public ID of the account that files registrations - anyone can be one. The app never sees private keys: it builds the transaction, your wallet signs it."
                                 caption: {
+                                    if (root.walletConnected)
+                                        return "From your connected Wallez account (" + root.shortAddress(root.walletAddress) + "). Registration signing still uses the app wallet for now, so keep that wallet on the same account."
                                     const t = registrar.text.trim()
                                     if (t.length === 0)
-                                        return "The wallet account that signs your registrations - paste your account ID (64 hex characters). Find it in your wallet app under account details."
+                                        return "Connect Wallez above to fill this from your wallet account, or paste an account ID (64 hex characters) from your wallet app."
                                     return /^[0-9a-fA-F]{64}$/.test(t)
                                            ? "✓ 64 hex characters"
                                            : "needs 64 hex characters"
@@ -2619,6 +2754,8 @@ Item {
                                 }
                                 PersistField {
                                     id: registrar
+                                    enabled: !root.walletConnected
+                                    opacity: root.walletConnected ? 0.55 : 1.0
                                     placeholderText: "registrar account id"
                                     validation: {
                                         const t = registrar.text.trim()
@@ -2627,6 +2764,7 @@ Item {
                                     }
                                 }
                                 SButton {
+                                    visible: !root.walletConnected
                                     text: "Setup wallet"
                                     tip: "Generate a new LEZ wallet or import one from a recovery phrase. A wallet holds the account that signs your region registrations on-chain."
                                     onClicked: walletPopup.open()

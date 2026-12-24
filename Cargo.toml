@@ -77,9 +77,9 @@ lto = "thin"
 [patch."https://github.com/logos-blockchain/logos-blockchain-rust-rapidsnark.git"]
 rust-rapidsnark = { path = "vendor/rapidsnark/crates" }
 
-# Windows: risc0-zkvm 3.0.5's DefaultProver uses Unix-only socket types and
-# does not compile for Windows targets at all. We are pinned to 3.0.5 for
-# guest compatibility, so vendor it with the prove/default module compiled
-# out on Windows (local actor proving is unused by the SDK). Linux is
-# unchanged.
-# [patch.crates-io] risc0-zkvm vendor disabled for v0.4 port (Linux); Windows vendor refresh pending
+# Windows: risc0-zkvm's DefaultProver uses Unix-only socket types and does
+# not compile for Windows targets at all. Vendor the locked 3.2.0 with the
+# prove/default module compiled out on Windows (local actor proving is
+# unused by the SDK). Linux is unchanged.
+[patch.crates-io]
+risc0-zkvm = { path = "vendor/risc0-zkvm" }

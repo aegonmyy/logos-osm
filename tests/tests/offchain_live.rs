@@ -276,12 +276,15 @@ async fn run_lifecycle<S: Storage + 'static>(
     // --- Catalog it, then fetch from storage + verify + import. ---
     client.catalog_record_hosted(&snap)?;
     let fetched = client
-        .fetch_snapshot("germany", &snap.cid, &snap.checksum)
+        .fetch_snapshot("germany", &snap.cid, &snap.checksum, true)
         .await
         .context("fetch germany from storage")?;
-    assert_eq!(fetched.md5, snap.checksum, "fetched snapshot re-verifies");
+    assert_eq!(
+        fetched.download.md5, snap.checksum,
+        "fetched snapshot re-verifies"
+    );
     let summary = client
-        .import_local("germany", &fetched.path)
+        .import_local("germany", &fetched.download.path)
         .await
         .context("import")?;
     assert_eq!(summary.blobs, 2, "OSMHeader + OSMData");
@@ -349,7 +352,7 @@ async fn run_lifecycle<S: Storage + 'static>(
     bad[0] ^= 0xff;
     assert!(
         client
-            .fetch_snapshot("germany", &snap.cid, &bad)
+            .fetch_snapshot("germany", &snap.cid, &bad, true)
             .await
             .is_err(),
         "a checksum mismatch must be an error, not a silent pass"

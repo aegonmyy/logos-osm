@@ -38,6 +38,9 @@ mkdir -p "$WORK"
 if ! command -v x86_64-w64-mingw32-g++-posix >/dev/null; then
   sudo apt-get install -y -q mingw-w64
 fi
+# The windows-gnu stdlib is not part of a default rustup install; without
+# it the build dies immediately with "can't find crate for core".
+rustup target add x86_64-pc-windows-gnu
 
 # 2. rapidsnark windows statics (Logos fork release). The tarball extracts
 # NESTED (rapidsnark-windows-x86_64-<ver>/...); flatten it so the statics

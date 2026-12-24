@@ -63,6 +63,38 @@ impl HostedSnapshot {
     }
 }
 
+/// Where fetched snapshot bytes actually came from. Consumers verifying
+/// the storage network need this: a Geofabrik fallback proves nothing
+/// about Logos Storage availability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FetchSource {
+    /// Fetched by CID from Logos Storage.
+    Storage,
+    /// Storage failed; bytes came from Geofabrik direct (same checksum).
+    Geofabrik,
+}
+
+impl FetchSource {
+    /// Stable wire name (`storage` / `geofabrik`).
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Storage => "storage",
+            Self::Geofabrik => "geofabrik",
+        }
+    }
+}
+
+/// A fetched snapshot plus its provenance.
+#[derive(Debug, Clone)]
+pub struct FetchOutcome {
+    /// Where the verified bytes landed, their size, and their MD5.
+    pub download: DownloadOutcome,
+    /// Which source served the bytes.
+    pub source: FetchSource,
+}
+
 /// Bulk-hosting report: hosted regions plus the ones skipped by opt-out.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BulkHostReport {
@@ -244,15 +276,18 @@ impl<S: Storage> OsmClient<S> {
     }
 
     /// **Download from the registry's storage**: fetch `cid` from Logos
-    /// Storage, verify against `checksum`, and — only if storage fails —
-    /// fall back to Geofabrik direct (also verified). Returns where the
-    /// verified bytes landed.
+    /// Storage and verify against `checksum`. With `storage_only`, a
+    /// storage failure is an error: consumers proving storage availability
+    /// must never be silently served by Geofabrik. Without it, storage
+    /// failure falls back to Geofabrik direct (same checksum enforced).
+    /// Either way the result names its source.
     pub async fn fetch_snapshot(
         &self,
         region: &str,
         cid: &str,
         checksum: &[u8; 16],
-    ) -> Result<DownloadOutcome> {
+        storage_only: bool,
+    ) -> Result<FetchOutcome> {
         let dest = self.region_path(region);
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)?;
@@ -264,9 +299,16 @@ impl<S: Storage> OsmClient<S> {
                     matches(&outcome.md5, checksum),
                     "storage bytes for {region} fail the on-chain checksum"
                 );
-                return Ok(outcome);
+                return Ok(FetchOutcome {
+                    download: outcome,
+                    source: FetchSource::Storage,
+                });
             }
             Err(e) => {
+                anyhow::ensure!(
+                    !storage_only,
+                    "storage-only fetch for {region} failed (cid {cid}): {e:#}"
+                );
                 tracing::warn!(region, cid, error = %e, "storage fetch failed; falling back to Geofabrik");
             }
         }
@@ -278,7 +320,10 @@ impl<S: Storage> OsmClient<S> {
             matches(&outcome.md5, checksum),
             "Geofabrik fallback bytes for {region} fail the on-chain checksum"
         );
-        Ok(outcome)
+        Ok(FetchOutcome {
+            download: outcome,
+            source: FetchSource::Geofabrik,
+        })
     }
 
     /// **Import locally**: validate the PBF's structure (leading `OSMHeader`
@@ -629,5 +674,68 @@ mod tests {
             .unwrap();
         let back = c.storage().get_bytes(&stored.cid).await.unwrap();
         assert_eq!(&back[..], b"pbf");
+    }
+
+    #[tokio::test]
+    async fn fetch_from_storage_reports_storage_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let pbf = minimal_pbf(&[("OSMHeader", b"headerblob"), ("OSMData", b"aaaabbbb")]);
+        let checksum = crate::verify::md5_bytes(&pbf);
+        let storage = MemoryStorage::new();
+        let stored = storage.put_bytes(Bytes::from(pbf)).await.unwrap();
+        let c = OsmClient::new(storage, dir.path().to_path_buf());
+        let out = c
+            .fetch_snapshot("kenya", &stored.cid, &checksum, true)
+            .await
+            .unwrap();
+        assert_eq!(out.source, FetchSource::Storage);
+        assert_eq!(out.source.as_str(), "storage");
+        assert_eq!(out.download.md5, checksum);
+    }
+
+    #[tokio::test]
+    async fn fetch_storage_only_fails_instead_of_falling_back() {
+        let dir = tempfile::tempdir().unwrap();
+        // Empty storage, unreachable Geofabrik base: with storage_only the
+        // error must be the storage failure itself, proving no fallback
+        // was attempted.
+        let c = client(dir.path()).with_geofabrik_base("http://127.0.0.1:9/");
+        let err = c
+            .fetch_snapshot("kenya", "missing-cid", &[0u8; 16], true)
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("storage-only fetch"), "{err:#}");
+    }
+
+    #[tokio::test]
+    async fn fetch_fallback_reports_geofabrik_source() {
+        use std::io::{Read, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let pbf = minimal_pbf(&[("OSMHeader", b"headerblob"), ("OSMData", b"aaaabbbb")]);
+        let checksum = crate::verify::md5_bytes(&pbf);
+        // One-shot HTTP fixture serving the PBF at any path.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = pbf.clone();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        });
+        let c = client(dir.path()).with_geofabrik_base(format!("http://{addr}/"));
+        let out = c
+            .fetch_snapshot("kenya", "missing-cid", &checksum, false)
+            .await
+            .unwrap();
+        assert_eq!(out.source, FetchSource::Geofabrik);
+        assert_eq!(out.source.as_str(), "geofabrik");
+        assert_eq!(out.download.md5, checksum);
     }
 }

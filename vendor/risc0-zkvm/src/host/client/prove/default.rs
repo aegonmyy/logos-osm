@@ -1,7 +1,3 @@
-#![cfg(unix)]
-// Windows: the DefaultProver talks to the r0vm child over a Unix domain
-// socket; the module is compiled out and local "actor" proving errors at
-// runtime instead. Everything else (ExternalProver via files) still works.
 // Copyright 2025 RISC Zero, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");

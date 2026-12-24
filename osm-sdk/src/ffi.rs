@@ -1104,6 +1104,10 @@ fn op_fetch(args: &Value) -> *mut c_char {
         },
         Err(e) => return err(format!("md5_hex: {e}")),
     };
+    let storage_only = args
+        .get("storage_only")
+        .and_then(|b| b.as_bool())
+        .unwrap_or(false);
     let Some(st) = state_snapshot(args) else {
         return err("osm not open: call open first");
     };
@@ -1124,27 +1128,28 @@ fn op_fetch(args: &Value) -> *mut c_char {
         let id = spawn_job("fetch", format!("fetch {jr}"), Some(progress), move || {
             let c = client(&job_st).with_progress(p_for_closure);
             let outcome = rt()
-                .block_on(c.fetch_snapshot(&jr, &jc, &jm))
+                .block_on(c.fetch_snapshot(&jr, &jc, &jm, storage_only))
                 .map_err(|e| format!("fetch {jr}: {e:#}"))?;
             let summary = rt()
-                .block_on(c.import_local(&jr, &outcome.path))
+                .block_on(c.import_local(&jr, &outcome.download.path))
                 .map_err(|e| format!("import {jr}: {e:#}"))?;
             Ok(json!({
                 "region": summary.region,
                 "bytes": summary.bytes,
                 "blobs": summary.blobs,
                 "md5_verified": hex::encode(summary.md5),
-                "path": outcome.path.display().to_string(),
+                "path": outcome.download.path.display().to_string(),
+                "source": outcome.source.as_str(),
             }))
         });
         return ok(json!({ "job_id": id, "op": "fetch", "region": region }));
     }
     let c = client(&st);
-    let outcome = match block_on(c.fetch_snapshot(&region, &cid, &checksum)) {
+    let outcome = match block_on(c.fetch_snapshot(&region, &cid, &checksum, storage_only)) {
         Ok(o) => o,
         Err(e) => return err(format!("fetch {region}: {e:#}")),
     };
-    let summary = match block_on(c.import_local(&region, &outcome.path)) {
+    let summary = match block_on(c.import_local(&region, &outcome.download.path)) {
         Ok(s) => s,
         Err(e) => return err(format!("import {region}: {e:#}")),
     };
@@ -1153,7 +1158,8 @@ fn op_fetch(args: &Value) -> *mut c_char {
         "bytes": summary.bytes,
         "blobs": summary.blobs,
         "md5_verified": hex::encode(summary.md5),
-        "path": outcome.path.display().to_string(),
+        "path": outcome.download.path.display().to_string(),
+        "source": outcome.source.as_str(),
     }))
 }
 
