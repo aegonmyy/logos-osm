@@ -94,6 +94,13 @@
             rm -rf $out/lib/qml/WallezKit
             mkdir -p $out/lib/qml/WallezKit
             cp -r ${wallez-kit}/. $out/lib/qml/WallezKit/
+            chmod -R u+w $out/lib/qml/WallezKit
+            # Theme the kit modal to the app palette; the kit has
+            # no theme injection point, so overwrite its Theme.qml.
+            cp ${./app/wallez-theme.qml} $out/lib/qml/WallezKit/Theme.qml
+            # Modal primary button text is theme.textPrimary (off-white
+            # for headings); on the yellow accent it must be canvas-dark.
+            sed -i '/return "Connect Wallet";/,/font.family/ s/color: theme.textPrimary/color: "#152521"/' $out/lib/qml/WallezKit/ConnectModal.qml
           '') // {
             inherit (basePkgs.default) src version;
           };
