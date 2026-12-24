@@ -70,11 +70,11 @@ mkdir -p "$TMPDIR"
 # lib<name>.a; the tarball ships <circuit>.lib. The rename runs outside the
 # download branch on purpose: a re-extracted tarball restores the .lib
 # names and must be re-renamed.
-LBC_DIR="$WORK/lbc-root/logos-blockchain-circuits-v0.5.3-windows-x86_64"
+LBC_DIR="$WORK/lbc-root/logos-blockchain-circuits-v0.5.7-windows-x86_64"
 if [ ! -f "$LBC_DIR/lib/libgmp.a" ]; then
   mkdir -p "$WORK/lbc-root"
   curl -sL -o "$WORK/lbc.tar.gz" \
-    "https://github.com/logos-blockchain/logos-blockchain-circuits/releases/download/v0.5.3/logos-blockchain-circuits-v0.5.3-windows-x86_64.tar.gz"
+    "https://github.com/logos-blockchain/logos-blockchain-circuits/releases/download/v0.5.7/logos-blockchain-circuits-v0.5.7-windows-x86_64.tar.gz"
   tar xzf "$WORK/lbc.tar.gz" -C "$WORK/lbc-root"
 fi
 for c in pol poq poc signature; do
@@ -97,13 +97,18 @@ if [ ! -f "$RSN_DIR/lib/libmcfgthread.a" ]; then
 fi
 
 # 4. Build.
+# Link with the g++ driver, not gcc: the circuits poc objects are C++
+# (nlohmann::json + std::__cxx11 strings) and the gcc driver resolves
+# -lstdc++ to a libstdc++ whose ABI does not carry those symbols
+# (1206 undefined references, 2026-12-24). Static libstdc++/libgcc so
+# the DLL does not import libstdc++-6.dll at runtime.
 RAPIDSNARK_LIB_DIR="$RSN_DIR/lib" \
 LBC_ROOT_DIR="$LBC_DIR" \
-CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc-posix \
+CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-g++-posix \
 CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc-posix \
 CXX_x86_64_pc_windows_gnu=x86_64-w64-mingw32-g++-posix \
 AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar \
-RUSTFLAGS="-C link-arg=-L$RSN_DIR/lib -C link-arg=-lmcfgthread -C link-arg=-lssp -C link-arg=-lkernel32 -C link-arg=-lntdll" \
+RUSTFLAGS="-C link-arg=-L$RSN_DIR/lib -C link-arg=-lmcfgthread -C link-arg=-lssp -C link-arg=-lkernel32 -C link-arg=-lntdll -C link-arg=-static-libstdc++ -C link-arg=-static-libgcc" \
 cargo build -p logos-osm --release --target x86_64-pc-windows-gnu
 
 DLL="target/x86_64-pc-windows-gnu/release/logos_osm.dll"

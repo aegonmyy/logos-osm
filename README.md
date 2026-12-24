@@ -1,3 +1,5 @@
+<p align="center"><img src="app/src/icons/icon.png" alt="OSM on Logos logo: a yellow map pin holding a network of mirrored nodes" width="112"></p>
+
 # OSM on Logos: decentralized OpenStreetMap distribution
 
 OpenStreetMap is the free, community-built map of the world. But to download
@@ -301,10 +303,25 @@ If you prefer a GUI over the CLI, install the modules in
 2. Install `osm` (the SDK) and `osm_app` (the distribution app).
    If you only need to resolve regions to their CIDs without the full
    distribution app, install `osm` and `osm_consumer` instead.
-3. Connect Wallez in the app. The connected account becomes your
-   registrar; anchoring a fetched region asks Wallez to approve the
-   registration (the embedded app wallet is the fallback when Wallez
-   is not connected). Storage is detected automatically: your local
+3. Pick a wallet for registering regions (browsing, fetching, and
+   restoring need none). Two options, either works:
+   - **Wallez** (approvals in your wallet app): not pulled in
+     automatically, because it lives in the Evice catalog and ships
+     only for Linux x86_64 and macOS Apple Silicon. Add
+     `https://raw.githubusercontent.com/evice-labs/evice-catalog/main/logos-repo.json`
+     under Settings, Package Repositories, install **Wallez Module**
+     and **Wallez**, create/restore and unlock your vault, then press
+     **Connect Wallez** in this app. The connected account becomes
+     your registrar; anchoring asks Wallez to approve each
+     registration.
+   - **Built-in app wallet** (no install): press **Use app wallet**
+     to generate or import a wallet stored at `~/.logos-osm/wallet/`.
+     It signs registrations itself. This is the path on Windows and
+     whenever Wallez is not installed.
+   A new registrar account starts empty either way: **Claim faucet
+   top-up** in the header funds its first registration fee (one claim
+   per account per day, only while the balance is low).
+   Storage is detected automatically: your local
    Logos Storage node when it answers, otherwise the public read-only
    node for downloads. Endpoint overrides (storage, public node,
    faucet, Geofabrik) live under Advanced settings in the Connect

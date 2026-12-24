@@ -26,6 +26,18 @@ jobs:
         shell: bash
         run: rustup show active-toolchain || rustup toolchain install
 
+      # The mingw cross build is the long pole (~15 min cold). Cache
+      # the cargo registry/target and the downloaded static-lib
+      # artifacts so a retry after a link failure does not start
+      # from zero; the job timeout above bounds a hung build.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-gnu-cdylib
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/osm-win-cdylib
+          key: osm-win-statics-${{ hashFiles('scripts/build-windows-cdylib.sh') }}
+
       - name: Build the cdylib (mingw-posix cross; downloads static libs)
         shell: bash
         run: ./scripts/build-windows-cdylib.sh

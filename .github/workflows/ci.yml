@@ -353,7 +353,7 @@ jobs:
           echo "Checking $APP_LGX"
           [ -n "$APP_LGX" ] && [ -f "$APP_LGX" ] || { echo "::error::no app .lgx bundle in $APP_DIR"; exit 1; }
           CONTENTS=$(tar tzf "$APP_LGX")
-          for FILE in Main.qml JourneyLogic.js GuideDocs.js WallezKit/Provider.qml WallezKit/ConnectButton.qml WallezKit/ConnectModal.qml WallezKit/qmldir; do
+          for FILE in Main.qml JourneyLogic.js GuideDocs.js WallezKit/Provider.qml WallezKit/ConnectButton.qml WallezKit/ConnectModal.qml WallezKit/qmldir logo.png; do
             if echo "$CONTENTS" | grep -q "$FILE"; then
               echo "  found: $FILE"
             else

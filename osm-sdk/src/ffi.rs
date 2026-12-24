@@ -1467,7 +1467,8 @@ fn op_lookup(args: &Value) -> *mut c_char {
 /// flight). A region whose read fails keeps its `error` field instead of
 /// failing the whole op (a partial answer beats none).
 ///
-/// Returns `{ statuses: { <region>: { registered, latest, cid, error? } },
+/// Returns `{ statuses: { <region>: { registered, latest, cid, mirrors,
+/// registrars, error? } },
 /// count, registered_count, error_count }` and MERGES the statuses into the
 /// session state (same merge semantics as the sizes cache: fetched entries
 /// update, the rest survive), so the next `open` serves them from disk.
@@ -1512,12 +1513,16 @@ fn op_lookup_bulk(args: &Value) -> *mut c_char {
                     "registered": true,
                     "latest": latest.map(|m| m.version.to_string()),
                     "cid": latest.map(|m| m.cid.clone()),
+                    "mirrors": e.mirrors.len(),
+                    "registrars": e.registrars().len(),
                 })
             }
             Ok(None) => json!({
                 "registered": false,
                 "latest": Value::Null,
                 "cid": Value::Null,
+                "mirrors": 0,
+                "registrars": 0,
             }),
             Err(e) => {
                 error_count += 1;
@@ -1525,6 +1530,8 @@ fn op_lookup_bulk(args: &Value) -> *mut c_char {
                     "registered": false,
                     "latest": Value::Null,
                     "cid": Value::Null,
+                    "mirrors": 0,
+                    "registrars": 0,
                     "error": format!("{e:#}"),
                 })
             }

@@ -49,7 +49,9 @@ assert.deepEqual(logic.chunkRegions([]), []);
 assert.match(logic.plainError("germany is not in the local catalog (host it first)"), /Fetch it first/);
 assert.match(logic.plainError("InsufficientFundsError"), /faucet top-up/);
 assert.match(logic.plainError("user rejected"), /Nothing was submitted/);
-assert.match(logic.plainError("e_wallet_core not available"), /Install and open the Wallez app/);
+assert.match(logic.plainError("e_wallet_core not available"), /Wallez is not installed/);
+assert.match(logic.plainError("module not found: e_wallet_core"), /Evice catalog/);
+assert.match(logic.plainError("Module not found"), /built-in app wallet/);
 assert.equal(logic.plainError("The faucet is low on funds right now."), "The faucet is low on funds right now.");
 assert.match(logic.plainError(""), /Try again/);
 
@@ -83,6 +85,29 @@ for (const needle of [
 ]) {
   assert.ok(main.includes(needle), `Main.qml is missing: ${needle}`);
 }
+// Smooth-clean UI wiring: header logo, sliding tab indicator,
+// progress, chips, segmented region controls, banner, mirror counts.
+for (const needle of [
+  'source: "logo.png"',
+  "tabIndicator",
+  "component ProgressTrack",
+  "component RegionChip",
+  "component SegBtn",
+  "component Banner",
+  "component GButton",
+  "model.mirrors",
+  "model.registrars",
+  "Step 1 of 3",
+  "Step 3 of 3",
+  "Use app wallet",
+]) {
+  assert.ok(main.includes(needle), `Main.qml is missing UI wiring: ${needle}`);
+}
+// No kit-blue, no dimmed-yellow disabled hacks: disabled states are
+// styled in the button components themselves.
+assert.ok(!main.includes("0E76FA"), "kit default blue remains");
+assert.ok(!main.includes("opacity: enabled ?"), "opacity disabled hack remains");
+
 assert.ok(!main.includes("still uses the app wallet"), "stale signing note remains");
 assert.ok(!main.includes("osm register "), "CLI command card remains");
 
