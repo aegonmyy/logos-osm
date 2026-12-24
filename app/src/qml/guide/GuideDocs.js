@@ -76,10 +76,13 @@ There are two ways to sign, and either works.
 
 ## Option A: Wallez (approvals in your wallet app)
 
-Wallez is a separate Basecamp wallet. It is **not** pulled in
-automatically when you install this app, because it lives in a
-different catalog and only ships for Linux x86_64 and macOS Apple
-Silicon. To use it:
+Wallez is a separate Basecamp wallet. This app declares its core
+module as an optional dependency, so Basecamp can offer it alongside
+this app where the Evice catalog is available; it only ships for
+Linux x86_64 and macOS Apple Silicon. When Wallez is not installed,
+the header shows **Wallez not installed** greyed out instead of an
+active Connect button, and the built-in app wallet is the primary
+action. To install Wallez yourself:
 
 1. In Basecamp, open Settings, Package Repositories, and add the Evice
    catalog:
@@ -91,8 +94,8 @@ Silicon. To use it:
    connected account becomes your registrar, and each anchoring asks
    Wallez to approve the registration.
 
-If Wallez is locked, not set up, or not installed, connecting fails
-with a plain message saying which. Nothing breaks: use Option B.
+If Wallez is locked or not set up, connecting fails with a plain
+message saying which. Nothing breaks: use Option B.
 
 ## Option B: the built-in app wallet (no install)
 

@@ -55,6 +55,25 @@ assert.match(logic.plainError("Module not found"), /built-in app wallet/);
 assert.equal(logic.plainError("The faucet is low on funds right now."), "The faucet is low on funds right now.");
 assert.match(logic.plainError(""), /Try again/);
 
+// Wallez availability: the module answering at all (even locked /
+// not set up) is available; only a transport failure is absent; an
+// empty answer is unknown and the caller retries or times out.
+assert.equal(logic.wallezAvailability(true), "available");
+assert.equal(logic.wallezAvailability(false), "available");
+assert.equal(logic.wallezAvailability("true"), "available");
+assert.equal(logic.wallezAvailability("false"), "available");
+assert.equal(logic.wallezAvailability('{"ok":true,"result":false}'), "available");
+assert.equal(logic.wallezAvailability({ ok: false, error: "Wallet is locked" }), "available");
+assert.equal(logic.wallezAvailability("Wallez is not initialized yet"), "available");
+assert.equal(logic.wallezAvailability('{"error":"Invalid response"}'), "unavailable");
+assert.equal(logic.wallezAvailability("Host module 'e_wallet_core' is not available"), "unavailable");
+assert.equal(logic.wallezAvailability("module not found: e_wallet_core"), "unavailable");
+assert.equal(logic.wallezAvailability(""), "unknown");
+assert.equal(logic.wallezAvailability(null), "unknown");
+assert.equal(logic.wallezAvailability(undefined), "unknown");
+assert.match(logic.wallezInstallGuidance(), /Evice catalog/);
+assert.match(logic.wallezInstallGuidance(), /built-in app wallet/);
+
 // One status line: anchoring beats transient beats wallet+storage.
 assert.equal(
   logic.statusLine("Approve in Wallez...", "claimed", "Connected", "Storage: local"),
@@ -100,6 +119,11 @@ for (const needle of [
   "Step 1 of 3",
   "Step 3 of 3",
   "Use app wallet",
+  "Wallez not installed",
+  "How to install",
+  "probeWallez",
+  "wallezAvailable",
+  "wallezInstallPopup",
 ]) {
   assert.ok(main.includes(needle), `Main.qml is missing UI wiring: ${needle}`);
 }
