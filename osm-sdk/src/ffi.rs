@@ -96,12 +96,12 @@ pub extern "C" fn logos_osm_version() -> *mut c_char {
 // Config state
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
 fn default_public_storage_url() -> String {
     std::env::var("OSM_PUBLIC_STORAGE_URL")
         .unwrap_or_else(|_| crate::storage::DEFAULT_PUBLIC_STORAGE_URL.to_string())
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct AppState {
     storage_url: String,
     geofabrik_url: String,
