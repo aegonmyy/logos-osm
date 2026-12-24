@@ -27,30 +27,72 @@ import "WallezKit"
 Item {
     id: root
 
-    // ---- Logos identity tokens (from logos.co live CSS) ------------------
-    readonly property color cCanvas:   "#152521"                            // brand dark green - the canvas
-    readonly property color cInk:      "#f5f5ef"                            // brand off-white
-    readonly property color cAccent:   "#ffd328"                            // brand yellow - the one accent
-    readonly property color cTan:      "#e2e0c9"                            // accent tan - secondary surfaces
-    readonly property color cTeal:     "#5f797c"                            // steel teal - muted accents
-    readonly property color cInfo:     "#c6ebf7"                            // light blue - info, links
-    readonly property color cInfoHi:   "#e4f6fd"                            // brighter info - link hover
-    readonly property color cBrown:    "#a18863"                            // brown - error / read-failed status
-    // Validation/reachability tones, kept quiet on the dark-green canvas:
-    // amber for "fixable wrong", soft green for confirmed, soft red for
-    // unreachable. Derived from the same saturation band as cTeal/cBrown.
-    readonly property color cWarn:     "#c9a23f"                            // amber - invalid input, registry unreachable
-    readonly property color cGood:     "#8fb573"                            // soft green - valid input, storage reachable
-    readonly property color cBad:      "#c0654e"                            // soft red - storage unreachable
+    // ---- Design tokens ----------------------------------------------------
+    // One token set for the whole surface: palette, surface layers,
+    // spacing, radius, type scale, and motion. Components below read
+    // only these; raw hex/alpha values belong here, not in delegates.
+    // Palette: the logos.co identity (canvas/ink/accent/tan) with quiet
+    // supporting tones. Contrast on cCanvas: ink 14.6:1, accent 11.1:1,
+    // tan 11.9:1, muted 7.5:1, faint 5.0:1, tealText 6.3:1, good 6.9:1,
+    // warn 6.6:1, badText 5.7:1 — body text stays above WCAG AA 4.5:1.
+    readonly property color cCanvas:   "#152521"   // brand dark green - the canvas
+    readonly property color cInk:      "#f5f5ef"   // brand off-white - primary text
+    readonly property color cAccent:   "#ffd328"   // brand yellow - the one accent
+    readonly property color cAccentHi: "#ffdc52"   // accent hover
+    readonly property color cAccentLo: "#e0bd20"   // accent pressed
+    readonly property color cOnAccent: "#152521"   // text on the accent
+    readonly property color cTan:      "#e2e0c9"   // accent tan - machine values
+    readonly property color cTeal:     "#5f797c"   // steel teal - borders, fills
+    readonly property color cTealText: "#8fa8ab"   // teal lifted for small text
+    readonly property color cInfo:     "#c6ebf7"   // light blue - info
+    readonly property color cInfoHi:   "#e4f6fd"   // brighter info
+    readonly property color cBrown:    "#a18863"   // brown - read-failed status
+    readonly property color cWarn:     "#c9a23f"   // amber - fixable wrong
+    readonly property color cGood:     "#8fb573"   // soft green - confirmed
+    readonly property color cBad:      "#c0654e"   // soft red - fills/dots
+    readonly property color cBadText:  "#d08a72"   // soft red lifted for text
 
-    // Derived translucent overlays of the same tones.
-    readonly property color cPanel:    Qt.rgba(0.886, 0.878, 0.788, 0.05)   // tan at 5%  — panels
-    readonly property color cPanelHi:  Qt.rgba(0.886, 0.878, 0.788, 0.09)   // tan at 9%  — hover fills
-    readonly property color cHair:     Qt.rgba(0.961, 0.961, 0.941, 0.14)   // hairline
-    readonly property color cHairSoft: Qt.rgba(0.961, 0.961, 0.941, 0.07)   // softer hairline
-    readonly property color cMuted:    Qt.rgba(0.961, 0.961, 0.941, 0.55)   // muted ink
-    readonly property color cFaint:    Qt.rgba(0.961, 0.961, 0.941, 0.34)   // faint ink
-    readonly property color cConsole:  "#0b1512"                            // darker green - output console
+    // Surface layers, darkest to lightest: inset (console/inputs) <
+    // canvas < surface (cards) < surfaceHi (hover/raised) < overlay.
+    readonly property color cConsole:  "#0b1512"   // inset - output console
+    readonly property color cSurface:  "#1a2c27"   // card surface
+    readonly property color cSurfaceHi:"#21362f"   // raised / hover surface
+    readonly property color cCard:     cSurface    // alias (wallet popup)
+    readonly property color cPanel:    Qt.rgba(0.886, 0.878, 0.788, 0.05)  // tan 5% panels
+    readonly property color cPanelHi:  Qt.rgba(0.886, 0.878, 0.788, 0.10)  // tan 10% hover
+    readonly property color cInput:    Qt.rgba(0, 0, 0, 0.28)              // input well
+    readonly property color cInputRo:  Qt.rgba(0, 0, 0, 0.16)              // read-only well
+
+    // Borders and text hierarchy.
+    readonly property color cHair:     Qt.rgba(0.961, 0.961, 0.941, 0.14)  // hairline
+    readonly property color cHairSoft: Qt.rgba(0.961, 0.961, 0.941, 0.07)  // softer hairline
+    readonly property color cBorder:   Qt.rgba(0.961, 0.961, 0.941, 0.24)  // control border
+    readonly property color cFocus:    cAccent                              // focus ring
+    readonly property color cMuted:    Qt.rgba(0.961, 0.961, 0.941, 0.68)  // secondary text
+    readonly property color cFaint:    Qt.rgba(0.961, 0.961, 0.941, 0.52)  // tertiary text
+    readonly property color cDisabled: Qt.rgba(0.961, 0.961, 0.941, 0.38)  // disabled text
+
+    // Spacing (4px grid), radius, type, motion, hit targets.
+    readonly property int sp1: 4
+    readonly property int sp2: 8
+    readonly property int sp3: 12
+    readonly property int sp4: 16
+    readonly property int sp5: 20
+    readonly property int sp6: 24
+    readonly property int sp8: 32
+    readonly property int rSm: 6
+    readonly property int rMd: 10
+    readonly property int rLg: 14
+    readonly property int rPill: 999
+    readonly property int tCaption: 11
+    readonly property int tSmall: 12
+    readonly property int tBody: 13
+    readonly property int tBodyLg: 14
+    readonly property int tTitle: 19
+    readonly property int tDisplay: 28
+    readonly property int motionFast: 150   // hover/press/color
+    readonly property int motionMed: 220    // tab indicator, expand, modal
+    readonly property int hit: 40           // minimum control height
 
     // ---- Typography -------------------------------------------------------
     // Public Sans (UI text), Fira Mono (machine values: hex ids, CIDs, MD5s,
@@ -494,6 +536,8 @@ Item {
                 path: g.path, name: g.name, level: g.level,
                 registered: s ? (s.registered === true) : false,
                 latest: (s && s.latest) ? String(s.latest) : "",
+                mirrors: (s && s.mirrors !== undefined) ? Number(s.mirrors) : -1,
+                registrars: (s && s.registrars !== undefined) ? Number(s.registrars) : -1,
                 error: (s && s.error) ? String(s.error) : "",
                 bytes: root.regionSizes[g.path] || 0
             })
@@ -1450,101 +1494,128 @@ Item {
 
     component TabBtn: Item {
         id: btn
+        readonly property var t: root   // design tokens + app state
         property int tabIndex: 0
         property string label: ""
-        readonly property bool active: root.currentTab === btn.tabIndex
-        implicitWidth: tabLabel.implicitWidth + 8
-        implicitHeight: 46
-        Text {
-            id: tabLabel
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: 14
-            text: btn.label
-            font.family: root.fSans
-            font.pixelSize: 14
-            font.weight: btn.active ? Font.DemiBold : Font.Medium
-            color: btn.active ? root.cAccent
-                 : (tabMouse.containsMouse ? Qt.rgba(0.961, 0.961, 0.941, 0.92)
-                                           : Qt.rgba(0.961, 0.961, 0.941, 0.60))
-            Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
+        readonly property bool active: btn.t.currentTab === btn.tabIndex
+        implicitWidth: tabLabel.implicitWidth + btn.t.sp6
+        implicitHeight: btn.t.hit + 8
+        activeFocusOnTab: true
+        Keys.onPressed: function(event) {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                    || event.key === Qt.Key_Space) {
+                btn.activate()
+                event.accepted = true
+            }
+        }
+        function activate() {
+            btn.t.currentTab = btn.tabIndex
+            // Opening the Regions tab kicks off the registry check when
+            // the session has no statuses yet.
+            if (btn.tabIndex === 1) btn.t.maybeCheckStatuses()
         }
         Rectangle {
-            anchors.bottom: parent.bottom
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: tabLabel.implicitWidth + 4
-            height: 2
-            radius: 1
-            color: root.cAccent
-            opacity: btn.active ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.InOutQuad } }
+            anchors.fill: parent
+            anchors.topMargin: 4
+            anchors.bottomMargin: 8
+            radius: btn.t.rPill
+            color: tabMouse.containsMouse && !btn.active ? btn.t.cPanelHi : "transparent"
+            border.width: btn.activeFocus ? 2 : 0
+            border.color: btn.t.cFocus
+            Behavior on color { ColorAnimation { duration: btn.t.motionFast; easing.type: Easing.OutCubic } }
+        }
+        Text {
+            id: tabLabel
+            anchors.centerIn: parent
+            anchors.verticalCenterOffset: -2
+            text: btn.label
+            font.family: btn.t.fSans
+            font.pixelSize: btn.t.tBodyLg
+            font.weight: btn.active ? Font.DemiBold : Font.Medium
+            color: btn.active ? btn.t.cAccent
+                 : (tabMouse.containsMouse ? btn.t.cInk : btn.t.cMuted)
+            Behavior on color { ColorAnimation { duration: btn.t.motionFast; easing.type: Easing.OutCubic } }
         }
         MouseArea {
             id: tabMouse
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: {
-                root.currentTab = btn.tabIndex
-                // Opening the Regions tab kicks off the registry check when
-                // the session has no statuses yet.
-                if (btn.tabIndex === 1) root.maybeCheckStatuses()
-            }
+            onClicked: btn.activate()
         }
     }
 
     // A section heading that toggles: the whole bar is clickable, the
-    // chevron rotates ▸→▾, and the Section below animates its body. The
+    // chevron rotates, and the Section below animates its body. The
     // click handler lives in Section (the head just emits the signal).
     component SectionHead: Item {
         id: head
+        readonly property var t: root   // design tokens + app state
         property string numeral: ""
         property string heading: ""
         property bool expanded: true
         signal clicked()
         implicitWidth: headRow.implicitWidth
-        implicitHeight: headRow.implicitHeight
+        implicitHeight: Math.max(head.t.hit, headRow.implicitHeight)
         Layout.fillWidth: true
+        activeFocusOnTab: true
+        Keys.onPressed: function(event) {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                    || event.key === Qt.Key_Space) {
+                head.clicked()
+                event.accepted = true
+            }
+        }
+        Rectangle {
+            anchors.fill: parent
+            radius: head.t.rMd
+            color: headMouse.containsMouse ? head.t.cPanel : "transparent"
+            border.width: head.activeFocus ? 2 : 0
+            border.color: head.t.cFocus
+            Behavior on color { ColorAnimation { duration: head.t.motionFast; easing.type: Easing.OutCubic } }
+        }
         RowLayout {
             id: headRow
             anchors.left: parent.left
             anchors.right: parent.right
-            spacing: 12
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: head.t.sp2
+            anchors.rightMargin: head.t.sp2
+            spacing: head.t.sp3
             Text {
-                text: "▸"
-                font.family: root.fMono
-                font.pixelSize: 12
-                color: root.cTeal
-                Layout.alignment: Qt.AlignBottom
-                Layout.bottomMargin: 3
+                text: "\u25b8"
+                font.family: head.t.fMono
+                font.pixelSize: head.t.tSmall
+                color: head.t.cTealText
                 rotation: head.expanded ? 90 : 0
                 Behavior on rotation {
-                    NumberAnimation { duration: 180; easing.type: Easing.InOutQuad }
+                    NumberAnimation { duration: head.t.motionMed; easing.type: Easing.OutCubic }
                 }
                 transformOrigin: Item.Center
             }
             Text {
                 text: head.numeral
-                font.family: root.fMono
-                font.pixelSize: 11
-                color: root.cTeal
-                Layout.alignment: Qt.AlignBottom
-                Layout.bottomMargin: 4
+                font.family: head.t.fMono
+                font.pixelSize: head.t.tCaption
+                color: head.t.cTealText
             }
             Text {
                 text: head.heading
-                font.family: root.fSerif
-                font.pixelSize: 19
+                font.family: head.t.fSerif
+                font.pixelSize: head.t.tTitle
                 font.letterSpacing: -0.2
-                color: root.cInk
+                color: head.t.cInk
+                elide: Text.ElideRight
             }
             Rectangle {
                 Layout.fillWidth: true
-                Layout.leftMargin: 4
+                Layout.leftMargin: head.t.sp1
                 height: 1
-                color: root.cHair
+                color: head.t.cHair
             }
         }
         MouseArea {
+            id: headMouse
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
@@ -1552,48 +1623,69 @@ Item {
         }
     }
 
-    // A collapsible section: the head (toggle) plus a body whose height
-    // animates between 0 and its content height. Expansion state is plain
-    // property state — manual toggles persist for the session.
-    component Section: ColumnLayout {
+    // A collapsible section on a card surface: head (toggle) plus a
+    // body whose height animates between 0 and its content height.
+    // Expansion state is plain property state — manual toggles persist
+    // for the session. The card keeps sections visually grouped
+    // without layout jumps: only the body height animates.
+    component Section: Rectangle {
         id: sec
+        readonly property var t: root   // design tokens + app state
         property string numeral: ""
         property string heading: ""
         property bool expanded: true
         default property alias bodyData: body.data
-        spacing: 12
-        SectionHead {
-            numeral: sec.numeral
-            heading: sec.heading
-            expanded: sec.expanded
-            onClicked: sec.expanded = !sec.expanded
+        Layout.fillWidth: true
+        implicitHeight: secCol.implicitHeight + sec.t.sp5 * 2
+        radius: sec.t.rLg
+        color: sec.t.cSurface
+        border.width: 1
+        border.color: sec.t.cHairSoft
+        Behavior on implicitHeight {
+            NumberAnimation { duration: sec.t.motionMed; easing.type: Easing.OutCubic }
         }
-        Item {
-            id: bodyClip
-            Layout.fillWidth: true
-            implicitHeight: sec.expanded ? body.implicitHeight : 0
-            visible: implicitHeight > 0
-            clip: true
-            Behavior on implicitHeight {
-                NumberAnimation { duration: 180; easing.type: Easing.InOutQuad }
+        ColumnLayout {
+            id: secCol
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: sec.t.sp5
+            spacing: sec.t.sp3
+            SectionHead {
+                numeral: sec.numeral
+                heading: sec.heading
+                expanded: sec.expanded
+                onClicked: sec.expanded = !sec.expanded
             }
-            ColumnLayout {
-                id: body
-                anchors.left: parent.left
-                anchors.right: parent.right
-                height: implicitHeight
-                spacing: 12
+            Item {
+                id: bodyClip
+                Layout.fillWidth: true
+                implicitHeight: sec.expanded ? body.implicitHeight : 0
+                visible: implicitHeight > 0
+                clip: true
+                Behavior on implicitHeight {
+                    NumberAnimation { duration: sec.t.motionMed; easing.type: Easing.OutCubic }
+                }
+                ColumnLayout {
+                    id: body
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: implicitHeight
+                    spacing: sec.t.sp3
+                }
             }
         }
     }
 
     component Hint: Text {
-        font.family: root.fSans
-        font.pixelSize: 12
+        id: hintRoot
+        readonly property var t: root   // design tokens + app state
+        font.family: hintRoot.t.fSans
+        font.pixelSize: hintRoot.t.tSmall
         lineHeight: 1.5
         lineHeightMode: Text.ProportionalHeight
         wrapMode: Text.Wrap
-        color: root.cMuted
+        color: hintRoot.t.cMuted
         Layout.fillWidth: true
     }
 
@@ -1603,9 +1695,10 @@ Item {
     // label, and an ⓘ tooltip on the label.
     component FieldCell: ColumnLayout {
         id: cell
+        readonly property var t: root   // design tokens + app state
         property string label: ""
         property string caption: ""          // "" hides the caption line
-        property color captionColor: root.cMuted
+        property color captionColor: cell.t.cMuted
         property string dot: ""              // "ok" | "down" | "" - after the label
         property string info: ""             // ⓘ tooltip text on the label
         default property alias fieldData: slot.data
@@ -1616,17 +1709,17 @@ Item {
             spacing: 6
             Text {
                 text: cell.label
-                font.family: root.fSans
+                font.family: cell.t.fSans
                 font.pixelSize: 11
                 font.letterSpacing: 1.0
                 font.weight: Font.Medium
-                color: root.cMuted
+                color: cell.t.cMuted
             }
             Rectangle {
                 visible: cell.dot.length > 0
                 width: 6; height: 6; radius: 3
                 Layout.alignment: Qt.AlignVCenter
-                color: cell.dot === "ok" ? root.cGood : root.cBad
+                color: cell.dot === "ok" ? cell.t.cGood : cell.t.cBad
                 MouseArea {
                     id: dotMouse
                     anchors.fill: parent
@@ -1639,9 +1732,9 @@ Item {
             Text {
                 visible: cell.info.length > 0
                 text: "ⓘ"
-                font.family: root.fSans
+                font.family: cell.t.fSans
                 font.pixelSize: 11
-                color: root.cMuted
+                color: cell.t.cMuted
                 Layout.alignment: Qt.AlignVCenter
                 MouseArea {
                     anchors.fill: parent
@@ -1660,7 +1753,7 @@ Item {
             Layout.fillWidth: true
             Layout.topMargin: -2
             text: cell.caption
-            font.family: root.fSans
+            font.family: cell.t.fSans
             font.pixelSize: 11
             lineHeight: 1.4
             lineHeightMode: Text.ProportionalHeight
@@ -1674,32 +1767,33 @@ Item {
     // green — otherwise the focus/hover hairline logic applies.
     component MonoField: TextField {
         id: control
+        readonly property var t: root   // design tokens + app state
         property string validation: "none"   // none | valid | invalid
         Layout.fillWidth: true
         Layout.alignment: Qt.AlignBottom
-        font.family: root.fMono
-        font.pixelSize: 12
-        color: root.cInk
-        placeholderTextColor: Qt.rgba(0.961, 0.961, 0.941, 0.50)
+        implicitHeight: control.t.hit
+        font.family: control.t.fMono
+        font.pixelSize: control.t.tSmall
+        color: control.t.cInk
+        placeholderTextColor: control.t.cFaint
         selectionColor: Qt.rgba(1.0, 0.827, 0.157, 0.85)
-        selectedTextColor: "#152521"
-        leftPadding: 10
-        rightPadding: 10
-        topPadding: 8
-        bottomPadding: 8
+        selectedTextColor: control.t.cOnAccent
+        leftPadding: control.t.sp3
+        rightPadding: control.t.sp3
+        topPadding: control.t.sp2
+        bottomPadding: control.t.sp2
         background: Rectangle {
-            implicitHeight: 34
-            radius: 4
-            color: control.readOnly ? Qt.rgba(0, 0, 0, 0.18) : Qt.rgba(0, 0, 0, 0.26)
-            border.width: 1
-            border.color: control.validation === "invalid" ? Qt.rgba(0.788, 0.635, 0.247, 0.85)
-                        : control.validation === "valid" ? Qt.rgba(0.561, 0.710, 0.451, 0.55)
-                        : control.readOnly ? Qt.rgba(0.961, 0.961, 0.941, 0.10)
-                        : (control.activeFocus ? Qt.rgba(0.776, 0.922, 0.969, 0.55)
-                        : (control.hovered ? Qt.rgba(0.961, 0.961, 0.941, 0.26)
-                                           : Qt.rgba(0.961, 0.961, 0.941, 0.14)))
-            Behavior on border.color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
-            Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
+            implicitHeight: control.t.hit
+            radius: control.t.rMd
+            color: control.readOnly ? control.t.cInputRo : control.t.cInput
+            border.width: control.activeFocus ? 2 : 1
+            border.color: control.validation === "invalid" ? control.t.cWarn
+                        : control.validation === "valid" ? Qt.rgba(0.561, 0.710, 0.451, 0.65)
+                        : control.activeFocus ? control.t.cFocus
+                        : control.readOnly ? control.t.cHairSoft
+                        : (control.hovered ? control.t.cBorder : control.t.cHair)
+            Behavior on border.color { ColorAnimation { duration: control.t.motionFast; easing.type: Easing.OutCubic } }
+            Behavior on color { ColorAnimation { duration: control.t.motionFast; easing.type: Easing.OutCubic } }
         }
     }
 
@@ -1710,6 +1804,7 @@ Item {
     // persisted. Used for every Connect field that survives a restart.
     component PersistField: RowLayout {
         id: pf
+        readonly property var t: root   // design tokens + app state
         property alias text: fld.text
         property alias placeholderText: fld.placeholderText
         property alias validation: fld.validation
@@ -1747,10 +1842,10 @@ Item {
         Text {
             visible: pf.saved
             text: "✓ saved"
-            font.family: root.fSans
+            font.family: pf.t.fSans
             font.pixelSize: 11
             font.weight: Font.Medium
-            color: root.cGood
+            color: pf.t.cGood
             Layout.alignment: Qt.AlignVCenter
         }
         Timer {
@@ -1770,7 +1865,7 @@ Item {
             // The central save re-fires open; the result handler calls
             // showSaved() on every field once the round-trip lands. If open
             // fails (e.g. a bad storage URL), the dot goes red and no flash.
-            root.saveConnectFields()
+            pf.t.saveConnectFields()
         }
         function doRevert() {
             fld.text = pf.revert
@@ -1783,72 +1878,86 @@ Item {
         }
     }
 
-    // Primary action — the yellow accent, one per section.
+    // Primary action — the yellow accent, one per section. Disabled
+    // is a quiet surface (never a dimmed yellow), focus is a visible
+    // ring, press settles with a small scale that cannot shift layout.
     component PButton: Button {
         id: control
-        property string tip: ""          // hover explanation of this button's action
-        leftPadding: 18
-        rightPadding: 18
-        topPadding: 8
-        bottomPadding: 8
+        readonly property var t: root   // design tokens + app state
+        property string tip: ""
+        leftPadding: control.t.sp5
+        rightPadding: control.t.sp5
+        topPadding: control.t.sp2
+        bottomPadding: control.t.sp2
         implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
-        implicitHeight: 34
+        implicitHeight: control.t.hit
+        scale: control.pressed && control.enabled ? 0.98 : 1.0
+        Behavior on scale { NumberAnimation { duration: control.t.motionFast; easing.type: Easing.OutCubic } }
         contentItem: Text {
             text: control.text
-            font.family: root.fSans
-            font.pixelSize: 13
+            font.family: control.t.fSans
+            font.pixelSize: control.t.tBody
             font.weight: Font.DemiBold
-            color: "#152521"
+            color: control.enabled ? control.t.cOnAccent : control.t.cDisabled
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
+            Behavior on color { ColorAnimation { duration: control.t.motionFast; easing.type: Easing.OutCubic } }
         }
         background: Rectangle {
-            radius: 6
-            color: control.pressed ? "#e0bd20"
-                 : (control.hovered ? "#ffdc52" : root.cAccent)
-            border.width: 1
-            border.color: Qt.rgba(0, 0, 0, 0.18)
-            Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
+            radius: control.t.rMd
+            color: !control.enabled ? control.t.cPanel
+                 : control.pressed ? control.t.cAccentLo
+                 : (control.hovered ? control.t.cAccentHi : control.t.cAccent)
+            border.width: control.visualFocus ? 2 : 1
+            border.color: control.visualFocus ? control.t.cInk
+                        : control.enabled ? Qt.rgba(0, 0, 0, 0.18) : control.t.cHairSoft
+            Behavior on color { ColorAnimation { duration: control.t.motionFast; easing.type: Easing.OutCubic } }
         }
-        // Shine light on the button: hover shows what clicking will do.
         ToolTip.visible: control.tip.length > 0 && control.hovered
         ToolTip.text: control.tip
         ToolTip.delay: 300
     }
 
-    // Small square glyph button (✎ ✓ ✕) — the edit/save affordance beside
-    // persistent fields. A plain Rectangle + MouseArea (not a Control) so its
-    // fixed 26×26 size is laid out verbatim by the RowLayout and every click
-    // lands. `primary` renders it as a filled accent chip (the save state
-    // reads as the active action); otherwise a bordered square that fills on
-    // hover so the affordance is obvious.
+    // Small square glyph button (edit/save/revert beside persistent
+    // fields). 40px hit target; `primary` is the filled accent state.
     component GlyphButton: Item {
         id: gb
+        readonly property var t: root   // design tokens + app state
         property string glyph: ""
         property string tip: ""
         property bool primary: false
         signal clicked()
-        width: 26
-        height: 26
+        width: gb.t.hit
+        height: gb.t.hit
         Layout.alignment: Qt.AlignVCenter
+        activeFocusOnTab: true
+        Keys.onPressed: function(event) {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                    || event.key === Qt.Key_Space) {
+                gb.clicked()
+                event.accepted = true
+            }
+        }
         Rectangle {
-            anchors.fill: parent
-            radius: 5
-            color: gb.primary ? (ma.pressed ? "#e0bd20" : (ma.containsMouse ? "#ffdc52" : root.cAccent))
-                              : (ma.pressed ? Qt.rgba(0.961, 0.961, 0.941, 0.24)
-                                            : (ma.containsMouse ? Qt.rgba(0.961, 0.961, 0.941, 0.18)
-                                                                : Qt.rgba(0.961, 0.961, 0.941, 0.08)))
-            border.width: 1
-            border.color: gb.primary ? Qt.rgba(0, 0, 0, 0.18)
-                          : Qt.rgba(0.961, 0.961, 0.941, ma.containsMouse ? 0.40 : 0.22)
-            Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.InOutQuad } }
+            anchors.centerIn: parent
+            width: 32
+            height: 32
+            radius: gb.t.rSm
+            color: gb.primary ? (ma.pressed ? gb.t.cAccentLo : (ma.containsMouse ? gb.t.cAccentHi : gb.t.cAccent))
+                              : (ma.pressed ? gb.t.cPanelHi
+                                            : (ma.containsMouse ? gb.t.cPanelHi : gb.t.cPanel))
+            border.width: gb.activeFocus ? 2 : 1
+            border.color: gb.activeFocus ? gb.t.cFocus
+                        : gb.primary ? Qt.rgba(0, 0, 0, 0.18)
+                        : (ma.containsMouse ? gb.t.cBorder : gb.t.cHair)
+            Behavior on color { ColorAnimation { duration: gb.t.motionFast; easing.type: Easing.OutCubic } }
             Text {
                 anchors.fill: parent
                 text: gb.glyph
-                font.family: root.fSans
-                font.pixelSize: 13
-                color: gb.primary ? "#152521" : root.cMuted
+                font.family: gb.t.fSans
+                font.pixelSize: gb.t.tBody
+                color: gb.primary ? gb.t.cOnAccent : gb.t.cMuted
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
             }
@@ -1868,36 +1977,270 @@ Item {
     // Secondary action — steel teal outline on the canvas.
     component SButton: Button {
         id: control
-        property string tip: ""          // hover explanation of this button's action
-        leftPadding: 16
-        rightPadding: 16
-        topPadding: 8
-        bottomPadding: 8
+        readonly property var t: root   // design tokens + app state
+        property string tip: ""
+        leftPadding: control.t.sp4
+        rightPadding: control.t.sp4
+        topPadding: control.t.sp2
+        bottomPadding: control.t.sp2
         implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
-        implicitHeight: 34
+        implicitHeight: control.t.hit
+        scale: control.pressed && control.enabled ? 0.98 : 1.0
+        Behavior on scale { NumberAnimation { duration: control.t.motionFast; easing.type: Easing.OutCubic } }
         contentItem: Text {
             text: control.text
-            font.family: root.fSans
-            font.pixelSize: 13
+            font.family: control.t.fSans
+            font.pixelSize: control.t.tBody
             font.weight: Font.Medium
-            color: control.hovered ? root.cTan : Qt.rgba(0.886, 0.878, 0.788, 0.86)
+            color: !control.enabled ? control.t.cDisabled
+                 : (control.hovered ? control.t.cInk : control.t.cTan)
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
-            Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
+            Behavior on color { ColorAnimation { duration: control.t.motionFast; easing.type: Easing.OutCubic } }
         }
         background: Rectangle {
-            radius: 6
-            color: control.pressed ? Qt.rgba(0.373, 0.475, 0.486, 0.28)
+            radius: control.t.rMd
+            color: !control.enabled ? "transparent"
+                 : control.pressed ? Qt.rgba(0.373, 0.475, 0.486, 0.30)
                  : (control.hovered ? Qt.rgba(0.373, 0.475, 0.486, 0.18) : "transparent")
-            border.width: 1
-            border.color: Qt.rgba(0.373, 0.475, 0.486, 0.85)
-            Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
+            border.width: control.visualFocus ? 2 : 1
+            border.color: control.visualFocus ? control.t.cFocus
+                        : control.enabled ? Qt.rgba(0.373, 0.475, 0.486, 0.85) : control.t.cHairSoft
+            Behavior on color { ColorAnimation { duration: control.t.motionFast; easing.type: Easing.OutCubic } }
         }
-        // Shine light on the button: hover shows what clicking will do.
         ToolTip.visible: control.tip.length > 0 && control.hovered
         ToolTip.text: control.tip
         ToolTip.delay: 300
+    }
+
+    // Ghost action — text only until hover; for dismiss/cancel/clear.
+    component GButton: Button {
+        id: control
+        readonly property var t: root   // design tokens + app state
+        property string tip: ""
+        leftPadding: control.t.sp3
+        rightPadding: control.t.sp3
+        topPadding: control.t.sp2
+        bottomPadding: control.t.sp2
+        implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
+        implicitHeight: control.t.hit
+        contentItem: Text {
+            text: control.text
+            font.family: control.t.fSans
+            font.pixelSize: control.t.tBody
+            font.weight: Font.Medium
+            color: !control.enabled ? control.t.cDisabled
+                 : (control.hovered ? control.t.cInk : control.t.cMuted)
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+            Behavior on color { ColorAnimation { duration: control.t.motionFast; easing.type: Easing.OutCubic } }
+        }
+        background: Rectangle {
+            radius: control.t.rMd
+            color: control.pressed ? control.t.cPanelHi
+                 : (control.hovered ? control.t.cPanel : "transparent")
+            border.width: control.visualFocus ? 2 : 0
+            border.color: control.t.cFocus
+            Behavior on color { ColorAnimation { duration: control.t.motionFast; easing.type: Easing.OutCubic } }
+        }
+        ToolTip.visible: control.tip.length > 0 && control.hovered
+        ToolTip.text: control.tip
+        ToolTip.delay: 300
+    }
+
+    // A selected-region chip: mono label + a real remove target.
+    component RegionChip: Rectangle {
+        id: chip
+        readonly property var t: root   // design tokens + app state
+        property string label: ""
+        signal removed()
+        radius: chip.t.rPill
+        color: chipMouse.containsMouse ? chip.t.cPanelHi : chip.t.cPanel
+        border.width: 1
+        border.color: chipMouse.containsMouse ? chip.t.cBorder : chip.t.cHair
+        width: chipRow.implicitWidth + chip.t.sp5
+        height: 36
+        Behavior on color { ColorAnimation { duration: chip.t.motionFast; easing.type: Easing.OutCubic } }
+        RowLayout {
+            id: chipRow
+            anchors.centerIn: parent
+            spacing: chip.t.sp2
+            Text {
+                text: chip.label
+                font.family: chip.t.fMono
+                font.pixelSize: chip.t.tCaption
+                color: chip.t.cTan
+                elide: Text.ElideRight
+            }
+            Text {
+                text: "\u00d7"
+                font.family: chip.t.fSans
+                font.pixelSize: chip.t.tBodyLg
+                color: chipMouse.containsMouse ? chip.t.cInk : chip.t.cMuted
+            }
+        }
+        MouseArea {
+            id: chipMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: chip.removed()
+        }
+    }
+
+    // One option in a segmented filter/sort control.
+    component SegBtn: Rectangle {
+        id: seg
+        readonly property var t: root   // design tokens + app state
+        property string label: ""
+        property bool active: false
+        signal clicked()
+        radius: seg.t.rPill
+        height: 36
+        width: segLabel.implicitWidth + seg.t.sp5
+        color: seg.active ? Qt.rgba(1.0, 0.827, 0.157, 0.14)
+             : (segMouse.containsMouse ? seg.t.cPanelHi : "transparent")
+        border.width: 1
+        border.color: seg.active ? Qt.rgba(1.0, 0.827, 0.157, 0.55)
+                    : (segMouse.containsMouse ? seg.t.cBorder : seg.t.cHairSoft)
+        Behavior on color { ColorAnimation { duration: seg.t.motionFast; easing.type: Easing.OutCubic } }
+        Text {
+            id: segLabel
+            anchors.centerIn: parent
+            text: seg.label
+            font.family: seg.t.fSans
+            font.pixelSize: seg.t.tSmall
+            font.weight: seg.active ? Font.DemiBold : Font.Medium
+            color: seg.active ? seg.t.cAccent : seg.t.cMuted
+        }
+        MouseArea {
+            id: segMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: seg.clicked()
+        }
+    }
+
+    // A status banner: tone stripe + title + wrapped body. Used for
+    // module errors and finish-on-chain; never blocks the page.
+    component Banner: Rectangle {
+        id: banner
+        readonly property var t: root   // design tokens + app state
+        property string tone: "info"   // info | warn | error
+        property string title: ""
+        property string body: ""
+        Layout.fillWidth: true
+        implicitHeight: bannerCol.implicitHeight + banner.t.sp5
+        radius: banner.t.rLg
+        color: banner.tone === "error" ? Qt.rgba(0.631, 0.525, 0.388, 0.10)
+             : banner.tone === "warn" ? Qt.rgba(0.788, 0.635, 0.247, 0.10)
+             : Qt.rgba(0.776, 0.922, 0.969, 0.08)
+        border.width: 1
+        border.color: banner.tone === "error" ? Qt.rgba(0.631, 0.525, 0.388, 0.40)
+                    : banner.tone === "warn" ? Qt.rgba(0.788, 0.635, 0.247, 0.40)
+                    : Qt.rgba(0.776, 0.922, 0.969, 0.28)
+        opacity: banner.visible ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: banner.t.motionMed; easing.type: Easing.OutCubic } }
+        Rectangle {
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.margins: banner.t.sp3
+            width: 3
+            radius: 2
+            color: banner.tone === "error" ? banner.t.cBrown
+                 : banner.tone === "warn" ? banner.t.cWarn : banner.t.cInfo
+        }
+        ColumnLayout {
+            id: bannerCol
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: banner.t.sp6
+            anchors.rightMargin: banner.t.sp4
+            anchors.topMargin: banner.t.sp3
+            spacing: banner.t.sp1
+            Text {
+                visible: banner.title.length > 0
+                text: banner.title
+                font.family: banner.t.fSans
+                font.pixelSize: banner.t.tCaption
+                font.letterSpacing: 1.4
+                font.weight: Font.Medium
+                color: banner.tone === "error" ? banner.t.cBrown
+                     : banner.tone === "warn" ? banner.t.cWarn : banner.t.cInfo
+            }
+            Text {
+                Layout.fillWidth: true
+                text: banner.body
+                wrapMode: Text.Wrap
+                font.family: banner.t.fMono
+                font.pixelSize: banner.t.tCaption
+                lineHeight: 1.45
+                lineHeightMode: Text.ProportionalHeight
+                color: banner.t.cTan
+            }
+        }
+    }
+
+    // Progress track for fetch/host runs: determinate when the caller
+    // knows done/total, otherwise a sliding indeterminate segment.
+    // Height is fixed so showing it never shifts the layout below.
+    component ProgressTrack: Item {
+        id: track
+        readonly property var t: root   // design tokens + app state
+        property real fraction: -1   // 0..1, or -1 for indeterminate
+        property string label: ""
+        Layout.fillWidth: true
+        implicitHeight: label.length > 0 ? 34 : 8
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: track.t.sp1
+            Text {
+                visible: track.label.length > 0
+                text: track.label
+                font.family: track.t.fMono
+                font.pixelSize: track.t.tCaption
+                color: track.t.cMuted
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                height: 6
+                radius: 3
+                color: track.t.cInput
+                clip: true
+                Rectangle {
+                    visible: track.fraction >= 0
+                    height: parent.height
+                    radius: 3
+                    color: track.t.cAccent
+                    width: parent.width * Math.max(0, Math.min(1, track.fraction))
+                    Behavior on width { NumberAnimation { duration: track.t.motionMed; easing.type: Easing.OutCubic } }
+                }
+                Rectangle {
+                    visible: track.fraction < 0
+                    height: parent.height
+                    radius: 3
+                    color: track.t.cAccent
+                    width: parent.width * 0.28
+                    SequentialAnimation on x {
+                        running: track.visible && track.fraction < 0
+                        loops: Animation.Infinite
+                        NumberAnimation {
+                            from: -track.width * 0.28
+                            to: track.width
+                            duration: 1200
+                            easing.type: Easing.InOutQuad
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // The region-picker popup every picker shares (Host §02 is multi-select;
@@ -1907,6 +2250,7 @@ Item {
     // the pick.
     component RegionPickPopup: Popup {
         id: rpp
+        readonly property var t: root   // design tokens + app state
         // Paths currently selected (multi mode; the glyph shows ×).
         property var selection: []
         // The selected path (single mode; the glyph shows ×, click closes).
@@ -1914,9 +2258,17 @@ Item {
         property bool singleSelect: false
         signal picked(string path)
         x: 0
-        width: 520
+        width: Math.min(520, Math.max(320, rpp.t.width - 64))
         height: 400
         padding: 1
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: rpp.t.motionMed; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: rpp.t.motionMed; easing.type: Easing.OutCubic }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: rpp.t.motionFast; easing.type: Easing.OutCubic }
+        }
+
         // Placement: above the button when it fits, else below with a height
         // clamped to the window — on a 1280x800 screen the Host §02 button
         // sits ~315 px down, so a fixed 400 px popup hanging upwards had its
@@ -1929,7 +2281,7 @@ Item {
             // button's absolute position decides whether "above" fits.
             const gap = 8
             const btn = rpp.anchorItem
-            const winH = root.height > 0 ? root.height : 800
+            const winH = rpp.t.height > 0 ? rpp.t.height : 800
             const bottomAbs = btn ? btn.mapToItem(null, 0, btn.height).y
                                   : rpp.parent.height
             const above = bottomAbs - gap
@@ -1948,38 +2300,31 @@ Item {
         }
         onOpened: rpp.place()
         background: Rectangle {
-            radius: 8
-            color: root.cConsole
+            radius: rpp.t.rLg
+            color: rpp.t.cSurface
             border.width: 1
-            border.color: root.cHair
+            border.color: rpp.t.cBorder
         }
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 10
-            spacing: 8
+            anchors.margins: rpp.t.sp3
+            spacing: rpp.t.sp2
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
-                TextField {
+                spacing: rpp.t.sp2
+                MonoField {
                     id: pickSearch
                     Layout.fillWidth: true
-                    placeholderText: "filter…"
-                    font.family: root.fMono
-                    font.pixelSize: 11
-                    color: root.cInk
-                    background: Rectangle {
-                        radius: 4
-                        color: Qt.rgba(0,0,0,0.25)
-                        border.width: 1
-                        border.color: root.cHair
-                    }
+                    implicitHeight: 36
+                    placeholderText: "Filter regions..."
+                    font.pixelSize: rpp.t.tCaption
                     onTextChanged: pickModel.update()
                 }
                 Text {
-                    text: root.sizesLoading ? "sizes…" : root.regionList.length + " regions"
-                    font.family: root.fSans
+                    text: rpp.t.sizesLoading ? "sizes…" : rpp.t.regionList.length + " regions"
+                    font.family: rpp.t.fSans
                     font.pixelSize: 10
-                    color: root.cMuted
+                    color: rpp.t.cMuted
                 }
             }
             ListView {
@@ -1993,7 +2338,7 @@ Item {
                     function update() {
                         clear()
                         const needle = (pickSearch.text || "").toLowerCase()
-                        for (const g of root.regionList) {
+                        for (const g of rpp.t.regionList) {
                             if (needle.length === 0
                                 || g.path.toLowerCase().indexOf(needle) >= 0
                                 || (g.name||"").toLowerCase().indexOf(needle) >= 0) {
@@ -2004,32 +2349,37 @@ Item {
                 }
                 delegate: Rectangle {
                     width: pickList.width
-                    height: 34
-                    color: pickMouse.containsMouse ? root.cPanelHi : "transparent"
+                    height: 44
+                    radius: rpp.t.rMd
+                    color: rpp.isSelected(model.path) ? Qt.rgba(1.0, 0.827, 0.157, 0.10)
+                         : (pickMouse.containsMouse ? rpp.t.cSurfaceHi : "transparent")
+                    Behavior on color { ColorAnimation { duration: rpp.t.motionFast; easing.type: Easing.OutCubic } }
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10
                         anchors.rightMargin: 10
                         spacing: 8
                         Text {
-                            text: rpp.isSelected(model.path) ? "×" : "·"
-                            color: rpp.isSelected(model.path) ? root.cAccent : root.cMuted
-                            font.pixelSize: 13
+                            text: rpp.isSelected(model.path) ? "\u2713" : "\u00b7"
+                            color: rpp.isSelected(model.path) ? rpp.t.cAccent : rpp.t.cFaint
+                            font.pixelSize: rpp.t.tBody
+                            Layout.preferredWidth: 16
+                            horizontalAlignment: Text.AlignHCenter
                         }
                         Text {
                             text: model.path
-                            font.family: root.fMono
+                            font.family: rpp.t.fMono
                             font.pixelSize: 11
-                            color: root.cInk
+                            color: rpp.t.cInk
                             Layout.fillWidth: true
                             elide: Text.ElideRight
                         }
                         Text {
-                            text: root.regionSizes[model.path] !== undefined
-                                  ? root.fmtBytes(root.regionSizes[model.path]) : ""
-                            font.family: root.fMono
+                            text: rpp.t.regionSizes[model.path] !== undefined
+                                  ? rpp.t.fmtBytes(rpp.t.regionSizes[model.path]) : ""
+                            font.family: rpp.t.fMono
                             font.pixelSize: 10
-                            color: root.cMuted
+                            color: rpp.t.cMuted
                         }
                     }
                     MouseArea {
@@ -2066,6 +2416,7 @@ Item {
     // account details (hex + base58 + balance) + mnemonic (write it down).
     component WalletPopup: Popup {
         id: wp
+        readonly property var t: root   // design tokens + app state
         // "intro" | "generate" | "import" | "done"
         property string stage: "intro"
         property string resultMsg: ""
@@ -2074,24 +2425,31 @@ Item {
         property string balance: ""
         property string mnemonic: ""
         anchors.centerIn: parent
-        width: 480
-        height: 480
-        padding: 20
+        width: Math.min(520, Math.max(320, wp.t.width - 64))
+        height: Math.min(520, Math.max(360, wp.t.height - 64))
+        padding: wp.t.sp5
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: wp.t.motionMed; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: wp.t.motionMed; easing.type: Easing.OutCubic }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: wp.t.motionFast; easing.type: Easing.OutCubic }
+        }
         background: Rectangle {
-            color: root.cConsole
-            border.color: root.cHair
+            color: wp.t.cSurface
+            border.color: wp.t.cBorder
             border.width: 1
-            radius: 12
+            radius: wp.t.rLg
         }
         onOpened: {
             wp.stage = "intro"; wp.resultMsg = ""
             wp.accountHex = ""; wp.accountB58 = ""; wp.balance = ""; wp.mnemonic = ""
             // An existing wallet shows its account details immediately
             // (fast file read, no sync); no wallet -> the intro.
-            root.call("wallet_status", {})
+            wp.t.call("wallet_status", {})
         }
         ColumnLayout {
             anchors.fill: parent
@@ -2099,17 +2457,17 @@ Item {
             Text {
                 Layout.fillWidth: true
                 text: "Set up a LEZ wallet"
-                font.family: root.fSerif
+                font.family: wp.t.fSerif
                 font.pixelSize: 18
-                color: root.cInk
+                color: wp.t.cInk
             }
             Text {
                 Layout.fillWidth: true
                 visible: wp.stage === "intro"
                 text: "A LEZ wallet holds the account that signs your region registrations on-chain. Without one, the app can build registration transactions but can't submit them. You can either generate a fresh wallet here, or import one from a recovery phrase. The wallet is stored at ~/.logos-osm/wallet/."
-                font.family: root.fSans
+                font.family: wp.t.fSans
                 font.pixelSize: 12
-                color: root.cMuted
+                color: wp.t.cMuted
                 wrapMode: Text.Wrap
                 lineHeight: 1.4
                 lineHeightMode: Text.ProportionalHeight
@@ -2130,8 +2488,8 @@ Item {
                     onClicked: wp.stage = "import"
                 }
                 Item { Layout.fillWidth: true }
-                SButton {
-                    text: "cancel"
+                GButton {
+                    text: "Cancel"
                     onClicked: wp.close()
                 }
             }
@@ -2143,16 +2501,16 @@ Item {
                 Text {
                     Layout.fillWidth: true
                     text: "A new wallet + a 'primary' account will be created on the LEZ testnet. You'll get a recovery mnemonic — write it down; it's the only way to recover the keys if the wallet file is lost."
-                    font.family: root.fSans
+                    font.family: wp.t.fSans
                     font.pixelSize: 12
-                    color: root.cMuted
+                    color: wp.t.cMuted
                     wrapMode: Text.Wrap
                 }
                 PButton {
                     text: "Generate"
                     onClicked: {
                         wp.resultMsg = "Generating wallet..."
-                        root.call("wallet_create", {})
+                        wp.t.call("wallet_create", {})
                     }
                 }
             }
@@ -2164,27 +2522,27 @@ Item {
                 Text {
                     Layout.fillWidth: true
                     text: "Paste your recovery mnemonic (12 or 24 words, space-separated)."
-                    font.family: root.fSans
+                    font.family: wp.t.fSans
                     font.pixelSize: 12
-                    color: root.cMuted
+                    color: wp.t.cMuted
                     wrapMode: Text.Wrap
                 }
                 TextField {
                     id: importMnemonic
                     Layout.fillWidth: true
-                    font.family: root.fMono
+                    font.family: wp.t.fMono
                     font.pixelSize: 11
-                    color: root.cTan
+                    color: wp.t.cTan
                     placeholderText: "abandon about absent..."
                     wrapMode: Text.WordWrap
-                    background: Rectangle { color: root.cCard; border.color: root.cHair; border.width: 1; radius: 4 }
+                    background: Rectangle { color: wp.t.cCard; border.color: wp.t.cHair; border.width: 1; radius: 4 }
                 }
                 PButton {
                     text: "Import"
                     enabled: importMnemonic.text.trim().length > 0
                     onClicked: {
                         wp.resultMsg = "Importing wallet..."
-                        root.call("wallet_import", { "mnemonic": importMnemonic.text.trim() })
+                        wp.t.call("wallet_import", { "mnemonic": importMnemonic.text.trim() })
                     }
                 }
             }
@@ -2196,85 +2554,85 @@ Item {
                 Text {
                     Layout.fillWidth: true
                     text: wp.resultMsg
-                    font.family: root.fSans
+                    font.family: wp.t.fSans
                     font.pixelSize: 12
-                    color: wp.accountHex.length > 0 ? root.cGood : root.cBrown
+                    color: wp.accountHex.length > 0 ? wp.t.cGood : wp.t.cBrown
                     wrapMode: Text.Wrap
                 }
                 Text {
                     Layout.fillWidth: true
                     visible: wp.accountHex.length > 0
                     text: "ACCOUNT DETAILS"
-                    font.family: root.fSans
+                    font.family: wp.t.fSans
                     font.pixelSize: 11
                     font.letterSpacing: 1.2
-                    color: root.cMuted
+                    color: wp.t.cMuted
                 }
                 // hex form — what the REGISTRAR field wants
                 Text {
                     Layout.fillWidth: true
                     visible: wp.accountHex.length > 0
                     text: "account id (hex)"
-                    font.family: root.fSans
+                    font.family: wp.t.fSans
                     font.pixelSize: 10
-                    color: root.cFaint
+                    color: wp.t.cFaint
                 }
                 TextField {
                     Layout.fillWidth: true
                     visible: wp.accountHex.length > 0
                     readOnly: true
                     selectByMouse: true
-                    font.family: root.fMono
+                    font.family: wp.t.fMono
                     font.pixelSize: 11
-                    color: root.cTan
+                    color: wp.t.cTan
                     text: wp.accountHex
-                    background: Rectangle { radius: 4; color: Qt.rgba(0,0,0,0.25); border.width: 1; border.color: root.cHair }
+                    background: Rectangle { radius: 4; color: Qt.rgba(0,0,0,0.25); border.width: 1; border.color: wp.t.cHair }
                 }
                 // base58 form — what LEZ wallets display
                 Text {
                     Layout.fillWidth: true
                     visible: wp.accountB58.length > 0
                     text: "account id (base58 — what your wallet app shows)"
-                    font.family: root.fSans
+                    font.family: wp.t.fSans
                     font.pixelSize: 10
-                    color: root.cFaint
+                    color: wp.t.cFaint
                 }
                 TextField {
                     Layout.fillWidth: true
                     visible: wp.accountB58.length > 0
                     readOnly: true
                     selectByMouse: true
-                    font.family: root.fMono
+                    font.family: wp.t.fMono
                     font.pixelSize: 11
-                    color: root.cTan
+                    color: wp.t.cTan
                     text: wp.accountB58
-                    background: Rectangle { radius: 4; color: Qt.rgba(0,0,0,0.25); border.width: 1; border.color: root.cHair }
+                    background: Rectangle { radius: 4; color: Qt.rgba(0,0,0,0.25); border.width: 1; border.color: wp.t.cHair }
                 }
                 // balance — what the account holds on the testnet
                 Text {
                     Layout.fillWidth: true
                     visible: wp.balance.length > 0
                     text: "balance: " + wp.balance
-                    font.family: root.fMono
+                    font.family: wp.t.fMono
                     font.pixelSize: 11
-                    color: root.cGood
+                    color: wp.t.cGood
                 }
                 Text {
                     Layout.fillWidth: true
                     visible: wp.mnemonic.length > 0
                     text: "Recovery mnemonic (WRITE IT DOWN — this is the only time it's shown):"
-                    font.family: root.fSans
+                    font.family: wp.t.fSans
                     font.pixelSize: 11
-                    color: root.cWarn
+                    color: wp.t.cWarn
                     wrapMode: Text.Wrap
                 }
                 Text {
                     Layout.fillWidth: true
                     visible: wp.mnemonic.length > 0
                     text: wp.mnemonic
-                    font.family: root.fMono
+                    font.family: wp.t.fMono
                     font.pixelSize: 11
-                    color: root.cBrown
+                    color: wp.t.cBrown
                     wrapMode: Text.WordWrap
                     lineHeight: 1.5
                     lineHeightMode: Text.ProportionalHeight
@@ -2291,7 +2649,7 @@ Item {
                             // persist via the app's own Connect save flow
                             // (re-fires open with every field, which writes
                             // the state file)
-                            root.saveConnectFields()
+                            wp.t.saveConnectFields()
                             wp.close()
                         }
                     }
@@ -2300,10 +2658,10 @@ Item {
                         // already exist — one click shows its details.
                         text: "Show my wallet"
                         visible: wp.accountHex.length === 0
-                        onClicked: root.call("wallet_status", {})
+                        onClicked: wp.t.call("wallet_status", {})
                     }
-                    SButton {
-                        text: "close"
+                    GButton {
+                        text: "Close"
                         onClicked: wp.close()
                     }
                 }
@@ -2315,11 +2673,12 @@ Item {
     // Output console — mono values on a deeper green.
     component OutputBox: Rectangle {
         id: box
+        readonly property var t: root   // design tokens + app state
         property alias outputText: ta.text
-        radius: 8
-        color: root.cConsole
+        radius: box.t.rLg
+        color: box.t.cConsole
         border.width: 1
-        border.color: root.cHair
+        border.color: box.t.cHairSoft
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: 12
@@ -2328,14 +2687,14 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
-                Rectangle { width: 6; height: 6; radius: 3; color: root.cTeal }
+                Rectangle { width: 6; height: 6; radius: 3; color: box.t.cTeal }
                 Text {
                     text: "OUTPUT"
-                    font.family: root.fSans
+                    font.family: box.t.fSans
                     font.pixelSize: 11
                     font.letterSpacing: 1.4
                     font.weight: Font.Medium
-                    color: root.cMuted
+                    color: box.t.cMuted
                 }
                 Item { Layout.fillWidth: true }
             }
@@ -2353,11 +2712,11 @@ Item {
                     width: outScroll.availableWidth
                     readOnly: true
                     wrapMode: TextArea.Wrap
-                    font.family: root.fMono
+                    font.family: box.t.fMono
                     font.pixelSize: 12
-                    color: root.cTan
+                    color: box.t.cTan
                     selectionColor: Qt.rgba(0.961, 0.961, 0.941, 0.22)
-                    selectedTextColor: root.cTan
+                    selectedTextColor: box.t.cTan
                     background: Item { }
                 }
             }
@@ -2367,15 +2726,17 @@ Item {
             anchors.fill: parent
             anchors.margins: 14
             anchors.topMargin: 36
-            text: "No output yet - run an operation above."
-            font.family: root.fSans
+            text: "Nothing here yet. Run an operation above and its result prints in this console."
+            font.family: box.t.fSans
             font.pixelSize: 12
-            color: root.cFaint
+            color: box.t.cFaint
             wrapMode: Text.Wrap
         }
     }
 
     component ConsoleScrollBar: ScrollBar {
+        id: consoleScrollBarRoot
+        readonly property var t: root   // design tokens + app state
         implicitWidth: 10
         background: Item { }
         contentItem: Rectangle {
@@ -2423,49 +2784,53 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: 32
-        anchors.rightMargin: 32
-        anchors.topMargin: 20
-        anchors.bottomMargin: 16
-        spacing: 16
+        anchors.leftMargin: root.width < 900 ? root.sp4 : root.sp8
+        anchors.rightMargin: root.width < 900 ? root.sp4 : root.sp8
+        anchors.topMargin: root.sp5
+        anchors.bottomMargin: root.sp4
+        spacing: root.sp4
 
-        // ---- Header ----
+        // ---- Header: logo, title, live chips ----
         RowLayout {
             Layout.fillWidth: true
-            spacing: 16
-            Rectangle {
-                Layout.alignment: Qt.AlignTop
-                Layout.topMargin: 7
-                width: 3
-                height: 34
-                radius: 1
-                color: root.cAccent
+            spacing: root.sp4
+            Image {
+                source: "logo.png"
+                Layout.preferredWidth: 52
+                Layout.preferredHeight: 52
+                Layout.alignment: Qt.AlignVCenter
+                fillMode: Image.PreserveAspectFit
+                smooth: true
             }
             ColumnLayout {
-                spacing: 3
+                spacing: 2
+                Layout.fillWidth: true
                 Text {
+                    Layout.fillWidth: true
                     text: "OpenStreetMap on Logos"
                     font.family: root.fSerif
-                    font.pixelSize: 30
+                    font.pixelSize: root.tDisplay
                     font.letterSpacing: -0.3
                     color: root.cInk
+                    elide: Text.ElideRight
                 }
                 Text {
+                    Layout.fillWidth: true
                     text: "Regional OSM extracts on Logos Storage, registered on-chain."
                     font.family: root.fSans
-                    font.pixelSize: 12
+                    font.pixelSize: root.tSmall
                     color: root.cMuted
+                    elide: Text.ElideRight
                 }
             }
             Item { Layout.fillWidth: true }
             Rectangle {
-                Layout.alignment: Qt.AlignTop
-                Layout.topMargin: 5
-                radius: 4
+                Layout.alignment: Qt.AlignVCenter
+                radius: root.rPill
                 color: Qt.rgba(0.776, 0.922, 0.969, 0.06)
                 border.width: 1
                 border.color: Qt.rgba(0.776, 0.922, 0.969, 0.30)
-                implicitHeight: coreRow.implicitHeight + 14
+                implicitHeight: 36
                 implicitWidth: coreRow.implicitWidth + 24
                 RowLayout {
                     id: coreRow
@@ -2510,13 +2875,12 @@ Item {
             Rectangle {
                 id: regionsChip
                 objectName: "regionsChip"
-                Layout.alignment: Qt.AlignTop
-                Layout.topMargin: 5
-                radius: 4
+                Layout.alignment: Qt.AlignVCenter
+                radius: root.rPill
                 color: Qt.rgba(0.961, 0.890, 0.788, 0.06)
                 border.width: 1
                 border.color: Qt.rgba(0.961, 0.890, 0.788, 0.30)
-                implicitHeight: regionsChipRow.implicitHeight + 14
+                implicitHeight: 36
                 implicitWidth: regionsChipRow.implicitWidth + 24
                 RowLayout {
                     id: regionsChipRow
@@ -2560,96 +2924,15 @@ Item {
                     hoverEnabled: true
                 }
             }
-        }
-
-        // ---- Wallet connection status (plain language, always visible) ----
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 12
-            // App-styled connect control. WallezKit's ConnectButton
-            // hardcodes its own blue theme (Theme.qml is readonly with
-            // no injection point, and its button text shares
-            // textPrimary with the modal, so a palette swap alone
-            // cannot put dark text on the yellow accent). This keeps
-            // the kit Provider/ConnectModal flow and renders the
-            // button in the app theme: PButton yellow when
-            // disconnected, connected pill + teal-outline Disconnect.
-            PButton {
-                visible: !root.walletConnected
-                text: wallet.isConnecting ? "Connecting..." : "Connect Wallez"
-                tip: "Connect your Wallez account. It becomes the registrar, and registration approvals go to Wallez."
-                enabled: !wallet.isConnecting
-                opacity: enabled ? 1.0 : 0.55
-                onClicked: connectModal.open()
-            }
-            RowLayout {
-                visible: root.walletConnected
-                spacing: 8
-                Rectangle {
-                    implicitHeight: 34
-                    implicitWidth: connectedRow.implicitWidth + 24
-                    radius: 6
-                    color: root.cPanel
-                    border.width: 1
-                    border.color: root.cHair
-                    RowLayout {
-                        id: connectedRow
-                        anchors.centerIn: parent
-                        spacing: 7
-                        Rectangle {
-                            width: 7; height: 7; radius: 4
-                            color: root.cGood
-                        }
-                        Text {
-                            text: root.shortAddress(root.walletAddress)
-                            font.family: root.fMono
-                            font.pixelSize: 12
-                            color: root.cInk
-                        }
-                    }
-                }
-                SButton {
-                    text: "Disconnect"
-                    tip: "Disconnect Wallez. The registrar field becomes editable again and the app wallet signs."
-                    onClicked: wallet.disconnect()
-                }
-            }
-            Text {
-                Layout.fillWidth: true
-                text: root.statusLineText
-                font.family: root.fSans
-                font.pixelSize: 12
-                color: root.walletConnected ? root.cGood : root.cMuted
-                elide: Text.ElideRight
-                ToolTip.visible: statusMouse.containsMouse
-                ToolTip.text: root.statusLineText
-                MouseArea { id: statusMouse; anchors.fill: parent; hoverEnabled: true }
-            }
-            SButton {
-                text: "Claim faucet top-up"
-                tip: "Ask the faucet for a small balance top-up so this registrar account can pay its first registration fee. One claim per account per day, only while the balance is low."
-                enabled: registrar.text.trim().length === 64
-                opacity: enabled ? 1.0 : 0.4
-                onClicked: root.call("faucet_claim", { registrar_hex: registrar.text.trim() })
-            }
-        }
-
-        // ---- Ongoing tasks chip (opens the tasks panel) ----
-        // Sits below the CORE/REGIONS row, right-aligned, so it never
-        // overlaps them when closed; the panel opens upward from the chip
-        // (never over the tab bar below).
-        RowLayout {
-            Layout.fillWidth: true
-            Item { Layout.fillWidth: true }
             Rectangle {
                 id: tasksChip
                 objectName: "tasksChip"
-                Layout.alignment: Qt.AlignTop
-                radius: 4
+                Layout.alignment: Qt.AlignVCenter
+                radius: root.rPill
                 color: Qt.rgba(0.961, 0.827, 0.157, 0.05)
                 border.width: 1
                 border.color: Qt.rgba(0.961, 0.827, 0.157, 0.30)
-                implicitHeight: tasksChipRow.implicitHeight + 14
+                implicitHeight: 36
                 implicitWidth: tasksChipRow.implicitWidth + 24
                 RowLayout {
                     id: tasksChipRow
@@ -2690,22 +2973,30 @@ Item {
                     // top of the window, so the picker's upward placement
                     // would fly off-screen.
                     y: tasksChip.height + 8
-                    width: 440
+                    width: Math.min(440, Math.max(320, root.width - 64))
                     height: 380
                     padding: 1
+        enter: Transition {
+                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: root.motionMed; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: root.motionMed; easing.type: Easing.OutCubic }
+            }
+            exit: Transition {
+                NumberAnimation { property: "opacity"; from: 1; to: 0; duration: root.motionFast; easing.type: Easing.OutCubic }
+            }
+    
                     background: Rectangle {
-                        radius: 8
-                        color: root.cConsole
+                        radius: root.rLg
+                        color: root.cSurface
                         border.width: 1
-                        border.color: root.cHair
+                        border.color: root.cBorder
                     }
                     ColumnLayout {
                         anchors.fill: parent
-                        anchors.margins: 10
-                        spacing: 8
+                        anchors.margins: root.sp3
+                        spacing: root.sp2
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 8
+                            spacing: root.sp2
                             Rectangle { width: 6; height: 6; radius: 3; color: root.cTeal }
                             Text {
                                 text: "TASKS"
@@ -2716,16 +3007,13 @@ Item {
                                 color: root.cMuted
                             }
                             Item { Layout.fillWidth: true }
-                            SButton {
+                            GButton {
                                 // Stops the host loop and job polling, drops
                                 // every row, and clears the core's running-job
                                 // registry so the cleared work is no longer
                                 // tracked and a new identical action can start
                                 // immediately.
                                 text: "Clear"
-                                font.pixelSize: 9
-                                topPadding: 2; bottomPadding: 2
-                                leftPadding: 8; rightPadding: 8
                                 onClicked: root.clearTasks()
                                 ToolTip.visible: hovered
                                 ToolTip.text: "Stop running tasks (client + core) and clear the list - safe to start the same action fresh"
@@ -2847,53 +3135,98 @@ Item {
             }
         }
 
-        // ---- Module error banner ----
-        Rectangle {
-            visible: root.lastErr.length > 0
+        // ---- Wallet connection status (plain language, always visible) ----
+        RowLayout {
             Layout.fillWidth: true
-            implicitHeight: errCol.implicitHeight + 20
-            radius: 6
-            color: Qt.rgba(0.631, 0.525, 0.388, 0.10)
-            border.width: 1
-            border.color: Qt.rgba(0.631, 0.525, 0.388, 0.35)
-            ColumnLayout {
-                id: errCol
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 10
-                spacing: 4
-                Text {
-                    text: "MODULE ERROR"
-                    font.family: root.fSans
-                    font.pixelSize: 11
-                    font.letterSpacing: 1.4
-                    font.weight: Font.Medium
-                    color: root.cBrown
+            spacing: 12
+            // App-styled connect control. WallezKit's ConnectButton
+            // hardcodes its own blue theme (Theme.qml is readonly with
+            // no injection point, and its button text shares
+            // textPrimary with the modal, so a palette swap alone
+            // cannot put dark text on the yellow accent). This keeps
+            // the kit Provider/ConnectModal flow and renders the
+            // button in the app theme: PButton yellow when
+            // disconnected, connected pill + teal-outline Disconnect.
+            PButton {
+                visible: !root.walletConnected
+                text: wallet.isConnecting ? "Connecting..." : "Connect Wallez"
+                tip: "Connect your Wallez account. It becomes the registrar, and registration approvals go to Wallez."
+                enabled: !wallet.isConnecting
+                onClicked: connectModal.open()
+            }
+            RowLayout {
+                visible: root.walletConnected
+                spacing: 8
+                Rectangle {
+                    implicitHeight: root.hit
+                    implicitWidth: connectedRow.implicitWidth + 24
+                    radius: root.rPill
+                    color: root.cPanel
+                    border.width: 1
+                    border.color: root.cHair
+                    RowLayout {
+                        id: connectedRow
+                        anchors.centerIn: parent
+                        spacing: 7
+                        Rectangle {
+                            width: 7; height: 7; radius: 4
+                            color: root.cGood
+                        }
+                        Text {
+                            text: root.shortAddress(root.walletAddress)
+                            font.family: root.fMono
+                            font.pixelSize: 12
+                            color: root.cInk
+                        }
+                    }
                 }
-                Text {
-                    Layout.fillWidth: true
-                    text: root.lastErr
-                    wrapMode: Text.Wrap
-                    font.family: root.fMono
-                    font.pixelSize: 11
-                    color: root.cTan
+                SButton {
+                    text: "Disconnect"
+                    tip: "Disconnect Wallez. The registrar field becomes editable again and the app wallet signs."
+                    onClicked: wallet.disconnect()
                 }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: root.statusLineText
+                font.family: root.fSans
+                font.pixelSize: 12
+                color: root.walletConnected ? root.cGood : root.cMuted
+                elide: Text.ElideRight
+                ToolTip.visible: statusMouse.containsMouse
+                ToolTip.text: root.statusLineText
+                MouseArea { id: statusMouse; anchors.fill: parent; hoverEnabled: true }
+            }
+            SButton {
+                text: "Claim faucet top-up"
+                tip: "Ask the faucet for a small balance top-up so this registrar account can pay its first registration fee. One claim per account per day, only while the balance is low."
+                enabled: registrar.text.trim().length === 64
+                onClicked: root.call("faucet_claim", { registrar_hex: registrar.text.trim() })
             }
         }
 
-        // ---- Tabs ----
+        // ---- Module error banner ----
+        Banner {
+            visible: root.lastErr.length > 0
+            tone: "error"
+            title: "MODULE ERROR"
+            body: root.lastErr
+        }
+
+        // ---- Tabs: one sliding indicator under the active label ----
         Item {
+            id: tabBar
             Layout.fillWidth: true
-            implicitHeight: 46
+            implicitHeight: root.hit + 8
             RowLayout {
+                id: tabRow
                 anchors.top: parent.top
                 anchors.left: parent.left
-                spacing: 8
-                TabBtn { tabIndex: 0; label: "Fetch / Registrar" }
-                TabBtn { tabIndex: 1; label: "Regions" }
-                TabBtn { tabIndex: 2; label: "Consumer" }
-                TabBtn { tabIndex: 4; label: "Guide" }
+                spacing: root.sp2
+                TabBtn { id: tab0; tabIndex: 0; label: "Fetch / Registrar" }
+                TabBtn { id: tab1; tabIndex: 1; label: "Regions" }
+                TabBtn { id: tab2; tabIndex: 2; label: "Consumer" }
+                TabBtn { id: tab4; tabIndex: 4; label: "Guide" }
             }
             Rectangle {
                 anchors.bottom: parent.bottom
@@ -2901,6 +3234,20 @@ Item {
                 anchors.right: parent.right
                 height: 1
                 color: root.cHair
+            }
+            Rectangle {
+                id: tabIndicator
+                readonly property Item activeTab: root.currentTab === 0 ? tab0
+                    : root.currentTab === 1 ? tab1
+                    : root.currentTab === 2 ? tab2 : tab4
+                anchors.bottom: parent.bottom
+                height: 2
+                radius: 1
+                color: root.cAccent
+                x: activeTab.x + root.sp3
+                width: Math.max(0, activeTab.width - root.sp6)
+                Behavior on x { NumberAnimation { duration: root.motionMed; easing.type: Easing.OutCubic } }
+                Behavior on width { NumberAnimation { duration: root.motionMed; easing.type: Easing.OutCubic } }
             }
         }
 
@@ -2924,7 +3271,7 @@ Item {
                     id: hostCol
                     // kept clear of the overlay scrollbar
                     width: hostFlick.width - 24
-                    spacing: 24
+                    spacing: root.sp4
 
                     // -- Open (config) --
                     // Auto-collapses once the auto-open succeeds (see the
@@ -2935,7 +3282,7 @@ Item {
                         numeral: "01"
                         heading: "Connect"
                         Hint {
-                            text: "Connect Wallez above and the registrar fills itself. Storage is found automatically: your local node when it answers, otherwise the public read-only node for downloads. Endpoints live in advanced settings."
+                            text: "Step 1 of 3: connect. Connect Wallez above and the registrar fills itself. Storage is found automatically: your local node when it answers, otherwise the public read-only node for downloads. Endpoints live in advanced settings."
                         }
                         Text {
                             Layout.fillWidth: true
@@ -3079,44 +3426,21 @@ Item {
                         id: secHost
                         numeral: "02"
                         heading: "Fetch"
+                        Hint {
+                            text: "Step 2 of 3: pick regions and fetch them. Each download is checked against Geofabrik's published checksum, then stored on Logos Storage. Step 3, anchoring on-chain, appears here when a fetch finishes."
+                        }
 
-                    // Selected regions as pinned chips with × to cancel.
+                    // Selected regions as pinned chips; click to remove.
                     Flow {
                         id: selectedChips
                         Layout.fillWidth: true
-                        spacing: 6
+                        spacing: root.sp2
                         visible: root.selectedRegions.length > 0
                         Repeater {
                             model: root.selectedRegions
-                            delegate: Rectangle {
-                                radius: 4
-                                color: Qt.rgba(0.961, 0.961, 0.941, 0.08)
-                                border.width: 1
-                                border.color: root.cHair
-                                width: chipRow.implicitWidth + 16
-                                height: 26
-                                RowLayout {
-                                    id: chipRow
-                                    anchors.centerIn: parent
-                                    spacing: 6
-                                    Text {
-                                        text: modelData
-                                        font.family: root.fMono
-                                        font.pixelSize: 11
-                                        color: root.cTan
-                                    }
-                                    Text {
-                                        text: "×"
-                                        font.family: root.fSans
-                                        font.pixelSize: 13
-                                        color: root.cMuted
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: root.toggleRegion(modelData)
-                                        }
-                                    }
-                                }
+                            delegate: RegionChip {
+                                label: modelData
+                                onRemoved: root.toggleRegion(modelData)
                             }
                         }
                     }
@@ -3154,7 +3478,6 @@ Item {
                         PButton {
                             Layout.alignment: Qt.AlignBottom
                             enabled: root.selectedRegions.length > 0 && !root.hostLoopActive && !root.longJobBusy
-                            opacity: enabled ? 1.0 : 0.4
                             text: {
                                 const sel = root.selectedRegions
                                 const bytes = root.bytesOf(sel)
@@ -3167,7 +3490,6 @@ Item {
                         SButton {
                             Layout.alignment: Qt.AlignBottom
                             enabled: root.selectedRegions.length > 0 && !root.hostLoopActive && !root.longJobBusy
-                            opacity: enabled ? 1.0 : 0.4
                             text: {
                                 const all = root.regionList.map(g => g.path)
                                 const keep = all.filter(p => root.selectedRegions.indexOf(p) < 0)
@@ -3183,7 +3505,6 @@ Item {
                         SButton {
                             Layout.alignment: Qt.AlignBottom
                             enabled: !root.hostLoopActive && !root.longJobBusy
-                            opacity: enabled ? 1.0 : 0.4
                             text: {
                                 const all = root.regionList.map(g => g.path)
                                 const todo = all.filter(p => root.hostedRegions.indexOf(p) < 0)
@@ -3198,6 +3519,20 @@ Item {
                         }
                     }
 
+                    // Live progress while a fetch run is going: regions
+                    // done of total, plus the region in flight. Fixed
+                    // height, so the card below never jumps.
+                    ProgressTrack {
+                        visible: root.hostLoopActive
+                        fraction: root.hostTotal > 0
+                                  ? root.hostDoneCount / root.hostTotal : -1
+                        label: root.hostLoopActive
+                               ? "Fetching " + root.hostDoneCount + " of " + root.hostTotal
+                                 + (root.hostCurrent.length ? "  ·  " + root.hostCurrent : "")
+                                 + "  ·  " + root.fmtBytes(root.hostBytes) + " stored so far"
+                               : ""
+                    }
+
                     // Finish on-chain: a fetch puts bytes on your device +
                     // storage node, NOT on the chain. Anchoring records
                     // the mirror in the registry: Wallez approval when
@@ -3207,10 +3542,10 @@ Item {
                     Rectangle {
                         Layout.fillWidth: true
                         visible: root.lastRunPending.length > 0
-                        color: Qt.rgba(0.776, 0.922, 0.969, 0.10)
+                        color: Qt.rgba(0.776, 0.922, 0.969, 0.08)
                         border.width: 1
-                        border.color: root.cHair
-                        radius: 6
+                        border.color: Qt.rgba(0.776, 0.922, 0.969, 0.28)
+                        radius: root.rLg
                         implicitHeight: cardCol.implicitHeight + 20
                         ColumnLayout {
                             id: cardCol
@@ -3221,7 +3556,7 @@ Item {
                             spacing: 8
                             Text {
                                 Layout.fillWidth: true
-                                text: "Finish on-chain - " + root.lastRunPending.length
+                                text: "Step 3 of 3: finish on-chain - " + root.lastRunPending.length
                                       + (root.lastRunPending.length > 1 ? " regions" : " region")
                                       + " fetched but not registered"
                                 font.family: root.fSerif
@@ -3260,7 +3595,7 @@ Item {
                                         regions: root.lastRunPending.join(",")
                                     })
                                 }
-                                SButton {
+                                GButton {
                                     text: "dismiss"
                                     tip: "Hide this card - the fetched regions stay on your device + storage node."
                                     onClicked: root.lastRunPending = []
@@ -3273,7 +3608,6 @@ Item {
                                     enabled: root.lastRunPending.length > 0
                                              && registrar.text.trim().length === 64
                                              && root.anchorCurrent === null
-                                    opacity: enabled ? 1.0 : 0.4
                                     onClicked: root.startAnchoring(root.lastRunPending.slice())
                                 }
                             }
@@ -3335,97 +3669,90 @@ Item {
                     }
                 }
 
-                // The filter row: All · Registered · Not registered (a
-                // three-state toggle over the same model).
+                // Filter (segmented) + sort (segmented) + search.
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 10
+                    spacing: root.sp2
                     Repeater {
                         model: [ { id: "all", label: "All" },
                                  { id: "registered", label: "Registered" },
                                  { id: "not", label: "Not registered" } ]
-                        delegate: RowLayout {
-                            spacing: 10
-                            Text {
-                                text: modelData.label
-                                font.family: root.fSans
-                                font.pixelSize: 12
-                                font.weight: root.regionFilter === modelData.id ? Font.DemiBold : Font.Medium
-                                color: root.regionFilter === modelData.id ? root.cAccent : root.cMuted
-                                MouseArea {
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.setRegionFilter(modelData.id)
-                                }
-                            }
-                            Text {
-                                // the separator dot between filter options
-                                visible: index < 2
-                                text: "·"
-                                font.pixelSize: 12
-                                color: root.cFaint
-                            }
+                        delegate: SegBtn {
+                            label: modelData.label
+                            active: root.regionFilter === modelData.id
+                            onClicked: root.setRegionFilter(modelData.id)
                         }
                     }
                     Item { Layout.fillWidth: true }
-                    // Sort: registered (default) · name · size
+                    Text {
+                        text: "Sort"
+                        font.family: root.fSans
+                        font.pixelSize: root.tCaption
+                        color: root.cFaint
+                        Layout.alignment: Qt.AlignVCenter
+                    }
                     Repeater {
-                        model: [ { id: "registered", label: "sort: registered" },
-                                 { id: "name", label: "name" },
-                                 { id: "size", label: "size" } ]
-                        delegate: Text {
-                            text: modelData.label
-                            font.family: root.fSans
-                            font.pixelSize: 11
-                            font.weight: root.regionSort === modelData.id ? Font.DemiBold : Font.Medium
-                            color: root.regionSort === modelData.id ? root.cAccent : root.cMuted
-                            MouseArea {
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.setRegionSort(modelData.id)
-                            }
+                        model: [ { id: "registered", label: "Registered first" },
+                                 { id: "name", label: "Name" },
+                                 { id: "size", label: "Size" } ]
+                        delegate: SegBtn {
+                            label: modelData.label
+                            active: root.regionSort === modelData.id
+                            onClicked: root.setRegionSort(modelData.id)
                         }
                     }
-                    TextField {
-                        Layout.preferredWidth: 180
-                        font.family: root.fMono
-                        font.pixelSize: 11
-                        color: root.cTan
-                        placeholderText: "search regions..."
+                    MonoField {
+                        Layout.preferredWidth: 200
+                        Layout.fillWidth: false
+                        implicitHeight: 36
+                        font.pixelSize: root.tCaption
+                        placeholderText: "Search regions..."
                         onTextChanged: {
                             root.regionSearch = text
                             root.rebuildRegionModel()
                         }
-                        background: Item {}
                     }
                 }
 
                 Hint {
-                    text: "Badges come from one bulk registry read (cached; Re-check refreshes it). Click a row to print the full registry entry from the chain."
+                    text: "One bulk registry read fills the badges (cached between visits; Re-check refreshes it). Mirrors are copies other people host; registrars are the accounts that filed them. Click a row to print the full registry entry."
                 }
 
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    radius: 12
-                    color: root.cPanel
+                    radius: root.rLg
+                    color: root.cSurface
                     border.width: 1
-                    border.color: root.cHair
+                    border.color: root.cHairSoft
                     clip: true
 
-                    Text {
+                    // Loading / empty states, distinct from each other.
+                    ColumnLayout {
                         visible: regionModel.count === 0
                         anchors.centerIn: parent
-                        width: parent.width - 48
-                        text: "The closed region set is frozen by the prize.\nPress List regions to load every region."
-                        horizontalAlignment: Text.AlignHCenter
-                        font.family: root.fSans
-                        font.pixelSize: 12
-                        lineHeight: 1.625
-                        lineHeightMode: Text.ProportionalHeight
-                        color: root.cFaint
+                        width: Math.min(parent.width - 64, 440)
+                        spacing: root.sp3
+                        ProgressTrack {
+                            visible: root.sizesLoading || root.discoverState === "pending"
+                            fraction: -1
+                            label: ""
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.sizesLoading || root.discoverState === "pending"
+                                  ? "Loading regions..."
+                                  : root.regionSearch.trim().length > 0
+                                    ? "No region matches \"" + root.regionSearch.trim() + "\"."
+                                    : "No regions loaded yet.\nPress List regions to load the full set."
+                            horizontalAlignment: Text.AlignHCenter
+                            font.family: root.fSans
+                            font.pixelSize: root.tSmall
+                            lineHeight: 1.6
+                            lineHeightMode: Text.ProportionalHeight
+                            color: root.cMuted
+                            wrapMode: Text.Wrap
+                        }
                     }
 
                     ColumnLayout {
@@ -3434,29 +3761,69 @@ Item {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            Layout.leftMargin: 16
-                            Layout.rightMargin: 16
-                            Layout.topMargin: 10
-                            Layout.bottomMargin: 8
-                            spacing: 12
-                            Item { Layout.preferredWidth: 7 }
+                            Layout.leftMargin: root.sp4
+                            Layout.rightMargin: root.sp4
+                            Layout.topMargin: root.sp3
+                            Layout.bottomMargin: root.sp2
+                            spacing: root.sp3
+                            Item { Layout.preferredWidth: 8 }
                             Text {
                                 text: "REGION"
                                 font.family: root.fSans
-                                font.pixelSize: 11
-                                font.letterSpacing: 1.0
-                                font.weight: Font.Medium
-                                color: root.cMuted
-                                Layout.preferredWidth: 220
-                            }
-                            Text {
-                                text: "STATUS"
-                                font.family: root.fSans
-                                font.pixelSize: 11
+                                font.pixelSize: root.tCaption
                                 font.letterSpacing: 1.0
                                 font.weight: Font.Medium
                                 color: root.cMuted
                                 Layout.fillWidth: true
+                            }
+                            Text {
+                                text: "STATUS"
+                                font.family: root.fSans
+                                font.pixelSize: root.tCaption
+                                font.letterSpacing: 1.0
+                                font.weight: Font.Medium
+                                color: root.cMuted
+                                Layout.preferredWidth: 132
+                            }
+                            Text {
+                                text: "VERSION"
+                                font.family: root.fSans
+                                font.pixelSize: root.tCaption
+                                font.letterSpacing: 1.0
+                                font.weight: Font.Medium
+                                color: root.cMuted
+                                Layout.preferredWidth: 104
+                                visible: root.width >= 980
+                            }
+                            Text {
+                                text: "MIRRORS"
+                                font.family: root.fSans
+                                font.pixelSize: root.tCaption
+                                font.letterSpacing: 1.0
+                                font.weight: Font.Medium
+                                color: root.cMuted
+                                Layout.preferredWidth: 64
+                                visible: root.width >= 860
+                            }
+                            Text {
+                                text: "REGISTRARS"
+                                font.family: root.fSans
+                                font.pixelSize: root.tCaption
+                                font.letterSpacing: 1.0
+                                font.weight: Font.Medium
+                                color: root.cMuted
+                                Layout.preferredWidth: 80
+                                visible: root.width >= 860
+                            }
+                            Text {
+                                text: "SIZE"
+                                font.family: root.fSans
+                                font.pixelSize: root.tCaption
+                                font.letterSpacing: 1.0
+                                font.weight: Font.Medium
+                                color: root.cMuted
+                                horizontalAlignment: Text.AlignRight
+                                Layout.preferredWidth: 72
                             }
                         }
                         Rectangle { Layout.fillWidth: true; height: 1; color: root.cHair }
@@ -3465,60 +3832,106 @@ Item {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
+                            ScrollBar.vertical: ConsoleScrollBar { }
                             model: ListModel { id: regionModel; objectName: "regionModel" }
                             delegate: Rectangle {
                                 width: ListView.view.width
-                                height: 38
-                                color: rowMouse.containsMouse ? root.cPanelHi : "transparent"
-                                Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
+                                height: 52
+                                color: rowMouse.containsMouse ? root.cSurfaceHi : "transparent"
+                                Behavior on color { ColorAnimation { duration: root.motionFast; easing.type: Easing.OutCubic } }
                                 RowLayout {
                                     anchors.fill: parent
-                                    anchors.leftMargin: 16
-                                    anchors.rightMargin: 16
-                                    spacing: 12
+                                    anchors.leftMargin: root.sp4
+                                    anchors.rightMargin: root.sp4
+                                    spacing: root.sp3
                                     Rectangle {
-                                        Layout.preferredWidth: 7
-                                        Layout.preferredHeight: 7
+                                        Layout.preferredWidth: 8
+                                        Layout.preferredHeight: 8
                                         radius: 4
                                         color: model.registered ? root.cAccent
                                              : (model.error && model.error.length > 0
-                                                ? root.cBrown
+                                                ? root.cBad
                                                 : Qt.rgba(0.961, 0.961, 0.941, 0.28))
                                     }
-                                    Text {
-                                        text: model.path
-                                        font.family: root.fMono
-                                        font.pixelSize: 12
-                                        color: root.cInk
-                                        Layout.preferredWidth: 220
-                                        elide: Text.ElideRight
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 1
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: model.name && model.name.length ? model.name : model.path
+                                            font.family: root.fSans
+                                            font.pixelSize: root.tBody
+                                            font.weight: Font.Medium
+                                            color: root.cInk
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: model.path
+                                            font.family: root.fMono
+                                            font.pixelSize: root.tCaption
+                                            color: root.cFaint
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                    Rectangle {
+                                        Layout.preferredWidth: 132
+                                        implicitHeight: 26
+                                        radius: root.rPill
+                                        color: model.registered ? Qt.rgba(1.0, 0.827, 0.157, 0.12)
+                                             : (model.error && model.error.length > 0
+                                                ? Qt.rgba(0.753, 0.396, 0.306, 0.14)
+                                                : root.cPanel)
+                                        border.width: 1
+                                        border.color: model.registered ? Qt.rgba(1.0, 0.827, 0.157, 0.45)
+                                                    : (model.error && model.error.length > 0
+                                                       ? Qt.rgba(0.753, 0.396, 0.306, 0.45)
+                                                       : root.cHairSoft)
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: model.registered ? "Registered"
+                                                : (model.error && model.error.length > 0
+                                                   ? "Read failed" : "Not registered")
+                                            font.family: root.fSans
+                                            font.pixelSize: root.tCaption
+                                            font.weight: Font.Medium
+                                            color: model.registered ? root.cAccent
+                                                 : (model.error && model.error.length > 0
+                                                    ? root.cBadText : root.cMuted)
+                                        }
                                     }
                                     Text {
-                                        // registered: "◆ registered · v<latest>"
-                                        // (the dot is amber/red when the read
-                                        // failed — the error text says why);
-                                        // otherwise a muted dash.
-                                        text: model.registered
-                                              ? ("◆ registered" + (model.latest
-                                                   ? " · v" + model.latest : ""))
-                                              : (model.error && model.error.length > 0
-                                                 ? "read failed"
-                                                 : "-")
-                                        font.family: model.registered || (model.error && model.error.length > 0)
-                                                      ? root.fMono : root.fSans
-                                        font.pixelSize: 12
-                                        color: model.registered ? root.cAccent
-                                             : (model.error && model.error.length > 0
-                                                ? Qt.rgba(0.631, 0.525, 0.388, 0.9) : root.cFaint)
-                                        Layout.fillWidth: true
+                                        text: model.latest && model.latest.length ? model.latest : "-"
+                                        font.family: root.fMono
+                                        font.pixelSize: root.tCaption
+                                        color: root.cTan
                                         elide: Text.ElideRight
-                                        ToolTip.visible: rowMouse.containsMouse
-                                        ToolTip.delay: 300
-                                        ToolTip.text: (model.error && model.error.length > 0)
-                                                      ? model.error
-                                                      : (model.registered
-                                                         ? "registered on-chain"
-                                                         : "no registration on-chain")
+                                        Layout.preferredWidth: 104
+                                        visible: root.width >= 980
+                                    }
+                                    Text {
+                                        text: model.mirrors >= 0 ? String(model.mirrors) : "-"
+                                        font.family: root.fMono
+                                        font.pixelSize: root.tSmall
+                                        color: root.cMuted
+                                        Layout.preferredWidth: 64
+                                        visible: root.width >= 860
+                                    }
+                                    Text {
+                                        text: model.registrars >= 0 ? String(model.registrars) : "-"
+                                        font.family: root.fMono
+                                        font.pixelSize: root.tSmall
+                                        color: root.cMuted
+                                        Layout.preferredWidth: 80
+                                        visible: root.width >= 860
+                                    }
+                                    Text {
+                                        text: model.bytes > 0 ? root.fmtBytes(model.bytes) : "-"
+                                        font.family: root.fMono
+                                        font.pixelSize: root.tSmall
+                                        color: root.cMuted
+                                        horizontalAlignment: Text.AlignRight
+                                        Layout.preferredWidth: 72
                                     }
                                 }
                                 Rectangle {
@@ -3535,6 +3948,11 @@ Item {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: root.call("lookup", { region: model.path })
+                                    ToolTip.visible: containsMouse
+                                    ToolTip.delay: 400
+                                    ToolTip.text: (model.error && model.error.length > 0)
+                                                  ? model.error
+                                                  : "Click to print the full registry entry"
                                 }
                             }
                         }
@@ -3562,7 +3980,7 @@ Item {
                     id: consCol
                     // kept clear of the overlay scrollbar
                     width: consFlick.width - 24
-                    spacing: 24
+                    spacing: root.sp4
 
                     // Each section has its own single-select region picker:
                     // clicking a region in the popup sets that section's
@@ -3572,39 +3990,16 @@ Item {
                         id: secFetch
                         numeral: "01"
                         heading: "Restore"
+                        Hint {
+                            text: "Get a region's map file from the network: pick a region, the app reads its content ID and checksum from the on-chain registry, then downloads and verifies the file for you."
+                        }
 
-                        Rectangle {
+                        RegionChip {
                             visible: root.fetchRegion !== ""
-                            radius: 4
-                            color: Qt.rgba(0.961, 0.961, 0.941, 0.08)
-                            border.width: 1
-                            border.color: root.cHair
-                            width: fetchChipRow.implicitWidth + 16
-                            height: 26
-                            RowLayout {
-                                id: fetchChipRow
-                                anchors.centerIn: parent
-                                spacing: 6
-                                Text {
-                                    text: root.fetchRegion
-                                          + (root.regionSizes[root.fetchRegion] !== undefined
-                                             ? "  ·  " + root.fmtBytes(root.regionSizes[root.fetchRegion]) : "")
-                                    font.family: root.fMono
-                                    font.pixelSize: 11
-                                    color: root.cTan
-                                }
-                                Text {
-                                    text: "×"
-                                    font.family: root.fSans
-                                    font.pixelSize: 13
-                                    color: root.cMuted
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.setFetchRegion("")
-                                    }
-                                }
-                            }
+                            label: root.fetchRegion
+                                   + (root.regionSizes[root.fetchRegion] !== undefined
+                                      ? "  \u00b7  " + root.fmtBytes(root.regionSizes[root.fetchRegion]) : "")
+                            onRemoved: root.setFetchRegion("")
                         }
                         RowLayout {
                             spacing: 12
@@ -3670,11 +4065,17 @@ Item {
                                 }
                             }
                         }
+                        ProgressTrack {
+                            visible: root.longJobBusy
+                            fraction: -1
+                            label: root.longJobBusy
+                                   ? "Working in the background - progress is in the Tasks panel above."
+                                   : ""
+                        }
                         RowLayout {
                             spacing: 12
                             PButton {
                                 enabled: root.fetchRegion !== "" && !root.longJobBusy
-                                opacity: enabled ? 1.0 : 0.4
                                 text: "Restore + import"
                                 tip: "Downloads the snapshot from Logos Storage by its CID, verifies it against the on-chain checksum, and imports it to your local catalog. Runs in the background (large regions take minutes)."
                                 onClicked: root.call("fetch", {
@@ -3695,39 +4096,16 @@ Item {
                         id: secImport
                         numeral: "02"
                         heading: "Import a local PBF"
+                        Hint {
+                            text: "Already have a .osm.pbf file on disk? Pick its region, point at the file, and import it into your local catalog. No network needed."
+                        }
 
-                        Rectangle {
+                        RegionChip {
                             visible: root.importRegion !== ""
-                            radius: 4
-                            color: Qt.rgba(0.961, 0.961, 0.941, 0.08)
-                            border.width: 1
-                            border.color: root.cHair
-                            width: importChipRow.implicitWidth + 16
-                            height: 26
-                            RowLayout {
-                                id: importChipRow
-                                anchors.centerIn: parent
-                                spacing: 6
-                                Text {
-                                    text: root.importRegion
-                                          + (root.regionSizes[root.importRegion] !== undefined
-                                             ? "  ·  " + root.fmtBytes(root.regionSizes[root.importRegion]) : "")
-                                    font.family: root.fMono
-                                    font.pixelSize: 11
-                                    color: root.cTan
-                                }
-                                Text {
-                                    text: "×"
-                                    font.family: root.fSans
-                                    font.pixelSize: 13
-                                    color: root.cMuted
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.setImportRegion("")
-                                    }
-                                }
-                            }
+                            label: root.importRegion
+                                   + (root.regionSizes[root.importRegion] !== undefined
+                                      ? "  \u00b7  " + root.fmtBytes(root.regionSizes[root.importRegion]) : "")
+                            onRemoved: root.setImportRegion("")
                         }
                         RowLayout {
                             spacing: 12
@@ -3772,7 +4150,6 @@ Item {
                             }
                             SButton {
                                 enabled: root.importRegion !== "" && impPath.text.trim().length > 0
-                                opacity: enabled ? 1.0 : 0.4
                                 text: "Import (validate + catalog)"
                                 tip: "Validates the local PBF file and records it in your local catalog. No network, no storage node, no chain - purely local bookkeeping."
                                 onClicked: root.call("import", {
@@ -3785,7 +4162,6 @@ Item {
                                 // against Geofabrik's published MD5, store in Logos
                                 // Storage, and print the registration tx.
                                 enabled: root.importRegion !== "" && impPath.text.trim().length > 0
-                                opacity: enabled ? 1.0 : 0.4
                                 text: "Verify + store + register tx"
                                 tip: "Full workflow: verifies the file against Geofabrik's official published MD5, stores it on Logos Storage (gets a CID), and builds the registration transaction - the wallet signs it (no keys here)."
                                 onClicked: root.call("import", {
@@ -3803,39 +4179,16 @@ Item {
                         id: secUpdate
                         numeral: "03"
                         heading: "Update check"
+                        Hint {
+                            text: "Map data changes over time. Pick a region you hold and check whether Geofabrik has published a newer snapshot worth fetching."
+                        }
 
-                        Rectangle {
+                        RegionChip {
                             visible: root.updateRegion !== ""
-                            radius: 4
-                            color: Qt.rgba(0.961, 0.961, 0.941, 0.08)
-                            border.width: 1
-                            border.color: root.cHair
-                            width: updateChipRow.implicitWidth + 16
-                            height: 26
-                            RowLayout {
-                                id: updateChipRow
-                                anchors.centerIn: parent
-                                spacing: 6
-                                Text {
-                                    text: root.updateRegion
-                                          + (root.regionSizes[root.updateRegion] !== undefined
-                                             ? "  ·  " + root.fmtBytes(root.regionSizes[root.updateRegion]) : "")
-                                    font.family: root.fMono
-                                    font.pixelSize: 11
-                                    color: root.cTan
-                                }
-                                Text {
-                                    text: "×"
-                                    font.family: root.fSans
-                                    font.pixelSize: 13
-                                    color: root.cMuted
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.setUpdateRegion("")
-                                    }
-                                }
-                            }
+                            label: root.updateRegion
+                                   + (root.regionSizes[root.updateRegion] !== undefined
+                                      ? "  \u00b7  " + root.fmtBytes(root.regionSizes[root.updateRegion]) : "")
+                            onRemoved: root.setUpdateRegion("")
                         }
                         RowLayout {
                             Layout.fillWidth: true
@@ -3858,7 +4211,6 @@ Item {
                             SButton {
                                 Layout.alignment: Qt.AlignBottom
                                 enabled: root.updateRegion !== ""
-                                opacity: enabled ? 1.0 : 0.4
                                 text: "Check for newer snapshot"
                                 tip: "Compares your local version against Geofabrik's latest published snapshot for this region - tells you when it's time to re-fetch (and re-register) fresh data."
                                 onClicked: root.call("update", {
@@ -3908,10 +4260,10 @@ Item {
                         Layout.preferredWidth: 220
                         Layout.fillHeight: true
                         Layout.alignment: Qt.AlignTop
-                        radius: 12
-                        color: root.cPanel
+                        radius: root.rLg
+                        color: root.cSurface
                         border.width: 1
-                        border.color: root.cHair
+                        border.color: root.cHairSoft
                         clip: true
 
                         ColumnLayout {
@@ -3952,8 +4304,8 @@ Item {
                                 }
                                 delegate: Rectangle {
                                     width: guideList.width
-                                    height: 38
-                                    radius: 6
+                                    height: 44
+                                    radius: root.rMd
                                     color: root.guideDoc === model.did ? root.cPanelHi
                                          : (guideMouse.containsMouse ? Qt.rgba(0.886, 0.878, 0.788, 0.05) : "transparent")
                                     Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
@@ -3995,10 +4347,10 @@ Item {
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        radius: 12
-                        color: root.cPanel
+                        radius: root.rLg
+                        color: root.cSurface
                         border.width: 1
-                        border.color: root.cHair
+                        border.color: root.cHairSoft
                         clip: true
 
                         ColumnLayout {
