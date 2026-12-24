@@ -1925,7 +1925,23 @@ fn op_faucet_claim(args: &Value) -> *mut c_char {
         Ok(b) => b,
         Err(e) => return err(e),
     };
-    let initial_key = str_arg(args, "initial_key");
+    // A brand-new account needs its initial key for the native-token
+    // program to name it. The caller may pass it; otherwise, when the
+    // registrar is an app-wallet account, the wallet itself supplies
+    // it (a public key state, no secret crosses to the faucet). A
+    // Wallez registrar exposes no initial key through WallezKit, so
+    // that path still claims by account id alone and the faucet
+    // refuses plainly if the account has never received funds.
+    let initial_key = str_arg(args, "initial_key")
+        .filter(|key| !key.trim().is_empty())
+        .or_else(|| {
+            app_wallet_initial_key(
+                &wallet_dir(args),
+                &wallet_password(args),
+                &wallet_sequencer_url(args),
+                account,
+            )
+        });
     let result = block_on(async {
         let mut body = json!({ "account": account.to_string() });
         if let Some(key) = initial_key {
@@ -1957,6 +1973,26 @@ fn op_faucet_claim(args: &Value) -> *mut c_char {
         Ok(v) => ok(v),
         Err(e) => err(e),
     }
+}
+
+/// The app wallet's initial key for `account`, when the wallet on
+/// this device holds that account. `None` when there is no app
+/// wallet, it cannot be opened, or the account is not in it (the
+/// Wallez and pasted-registrar paths): the claim then goes by
+/// account id alone, exactly as before.
+fn app_wallet_initial_key(
+    dir: &std::path::Path,
+    pw: &str,
+    seq_url: &str,
+    account: lee_core::account::AccountId,
+) -> Option<String> {
+    if !wallet_present(dir) {
+        return None;
+    }
+    let wallet = open_wallet(dir, pw, seq_url).ok()?;
+    wallet
+        .get_account_initial_key(account)
+        .map(|key| key.to_string())
 }
 
 /// Sign + submit a registration tx in-app using the app wallet at
@@ -3281,6 +3317,51 @@ mod tests {
         assert!(again.unwrap_err().contains("Show my wallet"));
         let status = wallet_status_value(&dir, DEFAULT_WALLET_PASSWORD, TEST_SEQ).unwrap();
         assert_eq!(status["account_id_hex"], json!(hex), "{status}");
+    }
+
+    #[test]
+    fn app_wallet_supplies_initial_key_for_faucet_claim() {
+        // A brand-new registrar needs its initial key named to the
+        // faucet; the app wallet holds it, so faucet_claim can supply
+        // it without the QML caller passing anything.
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("wallet");
+        let created = create_wallet_at(
+            &dir,
+            DEFAULT_WALLET_PASSWORD,
+            TEST_SEQ,
+            &SyncPolicy::fast_fail(),
+            &empty_partial(),
+        )
+        .unwrap();
+        let hex = created["account_id_hex"].as_str().unwrap().to_string();
+        let account = parse_account(&hex).unwrap();
+        let key = app_wallet_initial_key(&dir, DEFAULT_WALLET_PASSWORD, TEST_SEQ, account)
+            .expect("app wallet holds its primary account's initial key");
+        assert_eq!(key.len(), 66, "{key}");
+        let parsed: lee_core::signing_key::SigningKeyState = key.parse().unwrap();
+        assert_eq!(
+            lee_core::account::AccountId::for_initial_key(&parsed),
+            Some(account),
+            "initial key must name the registrar account"
+        );
+        // An account the wallet does not hold (Wallez, pasted) gets
+        // no key: the claim goes by account id alone.
+        let foreign = parse_account(&"11".repeat(32)).unwrap();
+        assert_eq!(
+            app_wallet_initial_key(&dir, DEFAULT_WALLET_PASSWORD, TEST_SEQ, foreign),
+            None
+        );
+        // No wallet on disk: also None, never an error.
+        assert_eq!(
+            app_wallet_initial_key(
+                &tmp.path().join("absent"),
+                DEFAULT_WALLET_PASSWORD,
+                TEST_SEQ,
+                account
+            ),
+            None
+        );
     }
 
     #[test]

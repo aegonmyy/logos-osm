@@ -94,3 +94,12 @@ For an account that has never received funds, include
 `"initial_key": "<66 hex chars>"` — the native-token program needs it
 to name a brand-new account. Refusals return HTTP 429 with
 `{ ok: false, message }`, one plain sentence the app shows as-is.
+
+The app supplies the initial key itself when the registrar is an
+app-wallet account (the wallet holds it; it is a public key state,
+not a secret). WallezKit exposes no initial key for a connected
+Wallez account, so a brand-new Wallez registrar that has never
+received funds cannot claim yet: the faucet refuses with the
+initial-key sentence above. That gap closes when Wallez exposes the
+account's initial key to dApps, or when the account first receives
+funds another way.
