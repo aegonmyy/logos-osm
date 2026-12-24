@@ -56,3 +56,6 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: target/release/liblogos_osm.so
+
+# Rebuilt after merging main (hosting/anchoring and WallezKit changes)
+# so the vendored cores match the merged SDK source.
