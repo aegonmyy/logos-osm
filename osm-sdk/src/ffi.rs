@@ -598,10 +598,6 @@ fn require_program_account(st: &AppState) -> anyhow::Result<lee_core::account::A
 /// unsigned Wallez envelope (`wallez`) the app passes to WallezKit's
 /// `proposePubTx` when a wallet is connected. The embedded-wallet
 /// fallback signs the same built tx through `sign_tx`.
-fn tx_json(built: &OsmTxBuilt, signer: &lee_core::account::AccountId) -> Value {
-    tx_json_described(built, signer, "Register on the OpenStreetMap registry")
-}
-
 fn tx_json_described(
     built: &OsmTxBuilt,
     signer: &lee_core::account::AccountId,
