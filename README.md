@@ -327,8 +327,11 @@ If you prefer a GUI over the CLI, install the modules in
    Logos Storage node when it answers, otherwise the public read-only
    node for downloads. Endpoint overrides (storage, public node,
    faucet, Geofabrik) live under Advanced settings in the Connect
-   section. A new registrar account can claim a small faucet top-up
-   for its first registration fee; see [`docs/faucet.md`](docs/faucet.md).
+   section. The faucet URL defaults to the hosted faucet
+   (`http://103.45.247.114:8085`, temporary, host expires
+   2026-12-29) so Claim works out of the box; advanced settings
+   override it and clearing it disables the faucet. See
+   [`docs/faucet.md`](docs/faucet.md).
 
 The app has three tabs: Host/Registrar (host and register regions), Regions
 (browse the set and see on-chain status), and Consumer (fetch, import,

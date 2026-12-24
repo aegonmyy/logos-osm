@@ -101,6 +101,17 @@ fn default_public_storage_url() -> String {
         .unwrap_or_else(|_| crate::storage::DEFAULT_PUBLIC_STORAGE_URL.to_string())
 }
 
+/// Hosted registrar faucet, so Claim works out of the box. Temporary
+/// plain-HTTP endpoint on the same host as the public storage proxy
+/// (no domain/certificate there); host expires 2026-12-29, replacement
+/// owed before then. Advanced settings (or `OSM_FAUCET_URL`) override,
+/// and an explicit clear in advanced settings disables it.
+pub const DEFAULT_FAUCET_URL: &str = "http://103.45.247.114:8085";
+
+fn default_faucet_url() -> String {
+    std::env::var("OSM_FAUCET_URL").unwrap_or_else(|_| DEFAULT_FAUCET_URL.to_string())
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct AppState {
     storage_url: String,
@@ -128,10 +139,13 @@ struct AppState {
     /// clear it, and an explicit clear is persisted as empty.
     #[serde(default = "default_public_storage_url")]
     public_storage_url: String,
-    /// Faucet service base URL for registrar top-ups. Empty when no
-    /// faucet is configured (advanced settings, or `OSM_FAUCET_URL`).
-    /// The faucet wallet itself never ships in the app.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// Faucet service base URL for registrar top-ups. Defaults to the
+    /// hosted faucet so Claim works out of the box; advanced settings
+    /// (or `OSM_FAUCET_URL`) override, explicit empty disables. State
+    /// files written before the default existed omit the field, so
+    /// they pick the default up on load. The faucet wallet itself
+    /// never ships in the app.
+    #[serde(default = "default_faucet_url")]
     faucet_url: String,
     /// Last-known region PBF sizes (bytes). Cached so the app can render the
     /// picker instantly and refresh in the background.
@@ -967,9 +981,7 @@ fn op_open(args: &Value) -> *mut c_char {
         registrar_hex: String::new(),
         public_storage_url: str_arg(args, "public_storage_url")
             .unwrap_or_else(default_public_storage_url),
-        faucet_url: str_arg(args, "faucet_url")
-            .or_else(|| std::env::var("OSM_FAUCET_URL").ok())
-            .unwrap_or_default(),
+        faucet_url: str_arg(args, "faucet_url").unwrap_or_else(default_faucet_url),
         region_sizes: std::collections::BTreeMap::new(),
         region_statuses: std::collections::BTreeMap::new(),
         state_path: state_path.clone(),
@@ -983,10 +995,6 @@ fn op_open(args: &Value) -> *mut c_char {
     }
     if let Some(v) = str_arg(args, "faucet_url") {
         st.faucet_url = v;
-    } else if st.faucet_url.is_empty() {
-        if let Ok(v) = std::env::var("OSM_FAUCET_URL") {
-            st.faucet_url = v;
-        }
     }
     if let Some(v) = str_arg(args, "geofabrik_url") {
         st.geofabrik_url = v;
@@ -2169,6 +2177,9 @@ fn wallet_overrides(seq_url: &str) -> Result<WalletConfigOverrides, String> {
         seq_tx_poll_max_blocks: Some(200),
         seq_poll_max_retries: Some(2000),
         seq_poll_timeout: Some(Duration::from_secs(3)),
+        // Small sync batches: sequencer responses cap at 10 MiB and
+        // larger batches fail with "Response is too big".
+        seq_block_poll_max_amount: Some(5),
         ..Default::default()
     })
 }
@@ -2908,6 +2919,32 @@ mod tests {
         // unknown op.
         let r = invoke_no_args("nope");
         assert!(!r.get("ok").and_then(|v| v.as_bool()).unwrap_or(false));
+    }
+
+    #[test]
+    fn faucet_url_defaults_to_hosted_and_clear_disables() {
+        let (state, cache) = fresh_state();
+        let r = invoke(
+            "open",
+            &json!({ "state_path": state, "cache_dir": cache, "memory": true,
+                     "session": "faucet-default-test" }),
+        );
+        assert!(r["ok"].as_bool().unwrap(), "{r}");
+        assert_eq!(r["result"]["faucet_url"], DEFAULT_FAUCET_URL);
+        // Explicit clear in advanced settings disables the faucet and
+        // persists across reopen (no default resurrection).
+        let r = invoke(
+            "open",
+            &json!({ "state_path": state, "cache_dir": cache, "memory": true,
+                     "faucet_url": "", "session": "faucet-default-test" }),
+        );
+        assert_eq!(r["result"]["faucet_url"], "");
+        let r = invoke(
+            "open",
+            &json!({ "state_path": state, "cache_dir": cache, "memory": true,
+                     "session": "faucet-default-test" }),
+        );
+        assert_eq!(r["result"]["faucet_url"], "");
     }
 
     #[test]

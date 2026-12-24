@@ -1,0 +1,14 @@
+[Unit]
+Description=logos-osm registrar faucet (loopback; public proxy on 8085)
+After=network-online.target
+[Service]
+Type=simple
+Environment=FAUCET_WALLET_DIR=%h/logos-personal/osm-faucet-wallet
+Environment=FAUCET_ACCOUNT=Public/HQL824YFy79NX9WxNRvHVRtHHUyaQT1Xi4TeNF25G3kx
+Environment=FAUCET_PASSWORD_FILE=%h/logos-personal/osm-faucet-wallet/wallet.pass
+Environment=FAUCET_BIND=127.0.0.1:8787
+ExecStart=%h/osm-faucet-work/target/release/osm-faucet
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=default.target

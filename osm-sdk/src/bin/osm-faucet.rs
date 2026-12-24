@@ -176,6 +176,10 @@ impl Service {
             seq_tx_poll_max_blocks: Some(200),
             seq_poll_max_retries: Some(2000),
             seq_poll_timeout: Some(Duration::from_secs(3)),
+            // Small sync batches: the sequencer caps responses at
+            // 10 MiB and a 40-block batch already exceeds it, which
+            // wedged claim sync with "Response is too big".
+            seq_block_poll_max_amount: Some(5),
             ..Default::default()
         };
         WalletCore::new_update_chain(

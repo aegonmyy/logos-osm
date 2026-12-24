@@ -61,10 +61,27 @@ FAUCET_BIND=127.0.0.1:8787 \
 | `FAUCET_PERIOD_SECS` | Claim period override |
 | `FAUCET_MAX_PER_PERIOD` | Global per-period claim cap override |
 
-Put the service behind a TLS reverse proxy and point the app at it
-with the faucet URL in advanced settings (or `OSM_FAUCET_URL`). The
+Put the service behind a reverse proxy and point the app at it with
+the faucet URL in advanced settings (or `OSM_FAUCET_URL`). The
 service reads the client IP from `X-Forwarded-For` when present, so
 only expose it through a proxy that sets that header itself.
+
+## Hosted endpoint (temporary)
+
+The app ships with a default faucet URL so Claim works out of the
+box: `http://103.45.247.114:8085`, served by
+`scripts/public-faucet-proxy.py` in front of the loopback service
+(`127.0.0.1:8787`, systemd user units `osm-faucet` and
+`osm-faucet-proxy`). The proxy forwards only `GET /health` and
+`POST /claim`, caps bodies at 4 KiB, rate-limits per client IP
+(10 claims/hour, 120 health/minute), and overwrites
+`X-Forwarded-For` with the real client IP. Plain HTTP because the
+host has no domain or certificate; the payload is a public account
+id and a public claim result, no keys cross it. The host VPS
+expires **2026-12-29**: a replacement endpoint (ideally TLS) is
+owed before then, and the app default must move with it. Advanced
+settings override the default; clearing the field disables the
+faucet.
 
 ## API
 
