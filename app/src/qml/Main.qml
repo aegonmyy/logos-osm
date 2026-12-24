@@ -437,9 +437,10 @@ Item {
         }
         if (withConfig) {
             // Advanced endpoints: empty storage URL means auto-detect
-            // (local node, else public read fallback); empty public /
-            // faucet URLs mean not configured. Always sent so clearing
-            // a field clears the saved value.
+            // (local node, else public read fallback); the faucet URL
+            // defaults to the hosted faucet, clearing it disables the
+            // faucet. Always sent so clearing a field clears the
+            // saved value.
             args.storage_url = storageUrl.text.trim()
             args.public_storage_url = publicStorageUrl.text.trim()
             args.faucet_url = faucetUrl.text.trim()
@@ -3397,8 +3398,8 @@ Item {
                                 label: "FAUCET URL"
                                 info: "Registrar top-up service. It pays one small claim per account per day while the balance is low. The faucet wallet lives in the service, never in this app."
                                 caption: faucetUrl.text.length === 0
-                                         ? "Not configured yet."
-                                         : ""
+                                         ? "Faucet disabled. Restore the hosted default or paste another faucet URL to re-enable."
+                                         : "Hosted default ships with the app; edit to use another faucet, clear to disable."
                                 PersistField { id: faucetUrl; text: "" }
                                 SButton {
                                     text: "check faucet"
